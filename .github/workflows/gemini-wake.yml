@@ -1,4 +1,4 @@
-name: Build GeminiWake 0.1.1
+name: Build GeminiWake 0.2.0
 on:
   push:
     branches: [gemini-wake-v0.1.0]
@@ -19,6 +19,11 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Test audio-inactivity gate
+        run: |
+          mkdir -p /tmp/gemini-gate-tests
+          javac -d /tmp/gemini-gate-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/QuietGate.java gemini-wake/tests/QuietGateTest.java
+          java -cp /tmp/gemini-gate-tests pl.wskakuj.geminiwake.QuietGateTest
       - run: ./gradlew -p gemini-wake --no-daemon assembleDebug
       - name: Verify signature, assets, native libraries and collect APK
         shell: bash
@@ -27,11 +32,11 @@ jobs:
           mkdir -p dist
           apk="$(find gemini-wake/build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$apk"
-          cp "$apk" dist/GeminiWake-0.1.1.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose dist/GeminiWake-0.1.1.apk
+          cp "$apk" dist/GeminiWake-0.2.0.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose dist/GeminiWake-0.2.0.apk
           python3 - <<'PY'
           import zipfile
-          with zipfile.ZipFile("dist/GeminiWake-0.1.1.apk") as z:
+          with zipfile.ZipFile("dist/GeminiWake-0.2.0.apk") as z:
               for p in ["assets/kws/encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx",
                         "assets/kws/decoder-epoch-13-avg-2-chunk-16-left-64.onnx",
                         "assets/kws/joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx",
@@ -42,8 +47,8 @@ jobs:
               tokens = {x.rsplit(" ", 1)[0] for x in z.read("assets/kws/tokens.txt").decode().splitlines()}
               assert set("HH EY1 G UW1 AH0 L IH0 JH EH1 M N AY2".split()) <= tokens
           PY
-          (cd dist && sha256sum GeminiWake-0.1.1.apk > SHA256SUMS)
+          (cd dist && sha256sum GeminiWake-0.2.0.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
-          name: GeminiWake-0.1.1
+          name: GeminiWake-0.2.0
           path: dist/

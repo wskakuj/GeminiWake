@@ -42,10 +42,10 @@ public final class MainActivity extends Activity {
         layout.setPadding(p, p, p, p);
         TextView title = new TextView(this);
         title.setTextSize(28);
-        title.setText("GeminiWake 0.1.1");
+        title.setText("GeminiWake 0.2.0");
         layout.addView(title);
         TextView desc = new TextView(this);
-        desc.setText("Lokalne wykrywanie frazy. Mikrofon jest aktywny tylko po Start; brak zapisu audio i wysylania do sieci. W trybie normalnym nasluchiwanie konczy sie po trafieniu. W trybie testowym liczy kolejne trafienia do Stop. Limit sesji: 30 minut.");
+        desc.setText("Lokalne wykrywanie frazy. Mikrofon jest aktywny tylko po Start; brak zapisu audio i wysylania do sieci. Nasluchuje do Stop. Po wywolaniu Gemini wznawia nasluchiwanie, gdy audio jest wolne. Tryb testowy nie otwiera Gemini. Stale nasluchiwanie moze zwiekszyc zuzycie baterii.");
         layout.addView(desc);
         phrases = new RadioGroup(this);
         google = new RadioButton(this); google.setId(android.view.View.generateViewId());
@@ -58,7 +58,7 @@ public final class MainActivity extends Activity {
         layout.addView(sensitivity);
         threshold = new SeekBar(this);
         threshold.setMax(75);
-        threshold.setProgress(Math.round(prefs.getFloat("threshold", 0.20f) * 100) - 5);
+        threshold.setProgress(Math.round(prefs.getFloat("threshold", 0.05f) * 100) - 5);
         threshold.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int progress, boolean user) { showThreshold(); }
             @Override public void onStartTrackingTouch(SeekBar s) {}
@@ -70,7 +70,7 @@ public final class MainActivity extends Activity {
         layout.addView(boostLabel);
         boost = new SeekBar(this);
         boost.setMax(30);
-        boost.setProgress(Math.round((prefs.getFloat("score", 2.5f) - 1f) * 10));
+        boost.setProgress(Math.round((prefs.getFloat("score", 3.5f) - 1f) * 10));
         boost.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int progress, boolean user) { showBoost(); }
             @Override public void onStartTrackingTouch(SeekBar s) {}
@@ -123,8 +123,9 @@ public final class MainActivity extends Activity {
         google.setEnabled(!listening); gemini.setEnabled(!listening); threshold.setEnabled(!listening);
         test.setEnabled(!listening); boost.setEnabled(!listening);
         String service = Settings.Secure.getString(getContentResolver(), "voice_interaction_service");
-        status.setText((listening ? "AKTYWNY" : "ZATRZYMANY") + "\n"
+        status.setText((listening ? WakeService.phase : "ZATRZYMANY") + "\n"
                 + prefs.getString("last_status", "Gotowy") + "\nWykrycia w sesji: " + prefs.getInt("session_hits", 0)
+                + "\nWznowienia mikrofonu w sesji: " + prefs.getInt("session_resumes", 0)
                 + "\nWykrycia lacznie: " + prefs.getInt("hits", 0)
                 + "\nDomyslny asystent: " + service);
     }

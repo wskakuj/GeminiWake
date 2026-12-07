@@ -9,17 +9,21 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.media.AudioRecord;
 import android.media.AudioRecordingConfiguration;
 import android.media.MediaRecorder;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
-/** Explicitly armed microphone service. Test mode continues after hits; normal mode is one-shot. */
+/** User-armed microphone service. One worker owns all native model and audio resources. */
 public final class WakeService extends Service {
     static final String TAG = "GeminiWake";
     static final String START = "pl.wskakuj.geminiwake.START";
@@ -27,12 +31,19 @@ public final class WakeService extends Service {
     static final String PREFS = "wake";
     static final String CHANNEL = "wake_listening";
     private static final int NOTICE = 17;
-    private static final long SESSION_MS = 30 * 60 * 1000L;
+    private static final long LOCK_MS = 15 * 60 * 1000L;
+    private static final long RENEW_MS = 5 * 60 * 1000L;
+    private static final long POLL_MS = 250L;
+    private static final int FRAME = 1280;
     static volatile boolean active;
     static volatile String status = "Nie nasluchuje";
+    static volatile String phase = "STOPPED";
     private volatile boolean cancelled;
+    private volatile boolean destroyed;
     private volatile Thread worker;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock lock;
+    private long nextRenew;
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -41,6 +52,7 @@ public final class WakeService extends Service {
         if (STOP.equals(action)) {
             cancelled = true;
             if (worker == null) stopSelf();
+            else worker.interrupt();
             return START_NOT_STICKY;
         }
         if (!START.equals(action)) {
@@ -49,21 +61,21 @@ public final class WakeService extends Service {
         }
         if (worker != null) return START_NOT_STICKY;
         int phrase = intent.getIntExtra("phrase", 0) == 1 ? 1 : 0;
-        float requested = intent.getFloatExtra("threshold", 0.20f);
-        final float threshold = Float.isFinite(requested) ? Math.max(0.05f, Math.min(0.80f, requested)) : 0.20f;
-        float requestedScore = intent.getFloatExtra("score", 2.5f);
-        final float score = Float.isFinite(requestedScore) ? Math.max(1.0f, Math.min(4.0f, requestedScore)) : 2.5f;
+        float requested = intent.getFloatExtra("threshold", 0.05f);
+        final float threshold = Float.isFinite(requested) ? Math.max(0.05f, Math.min(0.80f, requested)) : 0.05f;
+        float requestedScore = intent.getFloatExtra("score", 3.5f);
+        final float score = Float.isFinite(requestedScore) ? Math.max(1.0f, Math.min(4.0f, requestedScore)) : 3.5f;
         boolean test = intent.getBooleanExtra("test", false);
         try {
             NotificationManager nm = getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL, "GeminiWake: nasluchiwanie",
                     NotificationManager.IMPORTANCE_LOW));
-            startForeground(NOTICE, notification("Ladowanie modelu: " + WakeEngine.label(phrase)),
+            startForeground(NOTICE, notification("Ladowanie", "Model: " + WakeEngine.label(phrase)),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
             PowerManager pm = getSystemService(PowerManager.class);
             lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GeminiWake:Listening");
             lock.setReferenceCounted(false);
-            lock.acquire(SESSION_MS + 15000L);
+            renewLock();
         } catch (RuntimeException error) {
             setStatus("START_ERROR: " + error.getClass().getSimpleName());
             Log.e(TAG, "START_ERROR", error);
@@ -74,21 +86,22 @@ public final class WakeService extends Service {
         }
         cancelled = false;
         active = true;
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("session_hits", 0).apply();
-        setStatus("Ladowanie modelu...");
-        worker = new Thread(() -> runOnce(phrase, threshold, score, test), "gemini-wake-audio");
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putInt("session_hits", 0).putInt("session_resumes", 0).apply();
+        setPhase("LOADING", "Ladowanie modelu");
+        worker = new Thread(() -> runSession(phrase, threshold, score, test), "gemini-wake-audio");
         worker.start();
         return START_NOT_STICKY;
     }
 
-    private Notification notification(String message) {
+    private Notification notification(String title, String message) {
         PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent stop = PendingIntent.getService(this, 2, new Intent(this, WakeService.class).setAction(STOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle("GeminiWake - mikrofon aktywny")
+                .setContentTitle("GeminiWake - " + title)
                 .setContentText(message)
                 .setContentIntent(open)
                 .setOngoing(true)
@@ -98,15 +111,25 @@ public final class WakeService extends Service {
     }
 
     private void setStatus(String message) {
+        if (destroyed) return;
         status = message;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("last_status", message).apply();
         Log.i(TAG, message);
     }
 
-    private boolean inCall(AudioManager manager) {
-        int mode = manager.getMode();
-        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
-                || mode == AudioManager.MODE_RINGTONE;
+    private void setPhase(String state, String message) {
+        if (destroyed) return;
+        phase = state;
+        setStatus(state + " " + message);
+        String title = "Pauza mikrofonu";
+        if ("LISTENING".equals(state)) title = "mikrofon aktywny";
+        else if ("LOADING".equals(state)) title = "ladowanie modelu";
+        getSystemService(NotificationManager.class).notify(NOTICE, notification(title, message));
+    }
+
+    private void count(String key) {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply();
     }
 
     private void countHit() {
@@ -115,106 +138,223 @@ public final class WakeService extends Service {
                 .putInt("session_hits", prefs.getInt("session_hits", 0) + 1).apply();
     }
 
-    private void runOnce(int phrase, float threshold, float score, boolean test) {
-        AudioRecord record = null;
-        String hit = null;
-        String finish = "Zatrzymano";
-        AudioManager audio = getSystemService(AudioManager.class);
-        long deadline = SystemClock.elapsedRealtime() + SESSION_MS;
-        try (WakeEngine engine = new WakeEngine()) {
-            if (inCall(audio)) throw new IllegalStateException("Trwa rozmowa");
-            engine.open(getAssets(), phrase, threshold, score);
-            if (cancelled) return;
-            final int size = 1280;
-            int min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT);
-            if (min <= 0) throw new IllegalStateException("Audio buffer: " + min);
-            record = new AudioRecord.Builder()
-                    .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
-                    .setBufferSizeInBytes(Math.max(min * 4, size * 2 * 8))
-                    .build();
+    /** Public audio information only. Other apps' identities are not needed. */
+    private static String busyReason(AudioManager audio, int ownSession, boolean assistantOutput) {
+        int mode = audio.getMode();
+        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
+                || mode == AudioManager.MODE_RINGTONE)
+            return "audio_mode=" + mode;
+        for (AudioRecordingConfiguration c : audio.getActiveRecordingConfigurations()) {
+            if (ownSession >= 0 && c.getClientAudioSessionId() == ownSession) {
+                if (c.isClientSilenced()) return "own_capture_silenced";
+            } else if (!c.isClientSilenced()) {
+                return "external_capture source=" + c.getClientAudioSource();
+            }
+        }
+        if (assistantOutput) {
+            for (AudioPlaybackConfiguration c : audio.getActivePlaybackConfigurations()) {
+                int usage = c.getAudioAttributes().getUsage();
+                if (usage == AudioAttributes.USAGE_ASSISTANT
+                        || usage == AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    return "assistant_playback usage=" + usage;
+            }
+        }
+        return null;
+    }
+
+    /** After a session request, give Gemini time to acquire audio. Wait for continuous quiet;
+     * if assistant recording remains active, wait indefinitely rather than steal the microphone. */
+    private void waitForQuiet(AudioManager audio, boolean afterAssistant) throws InterruptedException {
+        QuietGate gate = new QuietGate(SystemClock.elapsedRealtime(),
+                afterAssistant ? 8000L : 0L, afterAssistant ? 4000L : 2000L);
+        String lastReason = null;
+        while (!cancelled) {
+            renewLock();
+            String reason = busyReason(audio, -1, afterAssistant);
+            if (reason != null && !reason.equals(lastReason)) Log.i(TAG, "AUDIO_BUSY " + reason);
+            if (reason == null && lastReason != null) Log.i(TAG, "AUDIO_IDLE");
+            lastReason = reason;
+            if (gate.ready(SystemClock.elapsedRealtime(), reason != null)) return;
+            Thread.sleep(POLL_MS);
+        }
+    }
+
+    private AudioRecord newRecord() {
+        int min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT);
+        if (min <= 0) throw new IllegalStateException("Audio buffer: " + min);
+        AudioRecord record = new AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+                .setBufferSizeInBytes(Math.max(min * 4, FRAME * 2 * 8))
+                .build();
+        try {
             if (record.getState() != AudioRecord.STATE_INITIALIZED)
                 throw new IllegalStateException("AudioRecord not initialized");
             record.startRecording();
             if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                 throw new IllegalStateException("Microphone not recording");
-            setStatus("KWS_READY " + WakeEngine.label(phrase) + " threshold=" + threshold + " score=" + score + " paths=8 test=" + test);
-            getSystemService(NotificationManager.class).notify(NOTICE,
-                    notification("Powiedz: " + WakeEngine.label(phrase)));
-            short[] pcm = new short[size];
-            float[] frame = new float[size];
+            return record;
+        } catch (RuntimeException error) {
+            record.release();
+            throw error;
+        }
+    }
+
+    private static void releaseRecord(AudioRecord record) {
+        if (record == null) return;
+        try { record.stop(); } catch (RuntimeException ignored) {}
+        try { record.release(); } catch (RuntimeException ignored) {}
+        Log.i(TAG, "MIC_RELEASED");
+    }
+
+    /** Runs until a wake hit, a competing audio client, or explicit cancellation. */
+    private String capture(WakeEngine engine, AudioManager audio, int phrase, float threshold,
+                           float score, boolean test, boolean resuming) throws InterruptedException {
+        AudioRecord record = null;
+        try {
+            engine.newStream(phrase);
+            if (cancelled) return null;
+            record = newRecord();
+            int ownSession = record.getAudioSessionId();
+            // Count a resume only once the recording configuration and input are live.
+            short[] pcm = new short[FRAME];
+            float[] frame = new float[FRAME];
             int pos = 0;
-            int silentChecks = 0;
             long nextCheck = 0;
-            long lastTestHit = -1500;
-            while (!cancelled && SystemClock.elapsedRealtime() < deadline) {
-                long time = SystemClock.elapsedRealtime();
-                if (time >= nextCheck) {
-                    if (inCall(audio)) { finish = "STOP: wykryto rozmowe"; break; }
-                    AudioRecordingConfiguration config = record.getActiveRecordingConfiguration();
-                    if (config != null && config.isClientSilenced()) {
-                        if (++silentChecks >= 5) { finish = "STOP: system wyciszyl mikrofon"; break; }
-                    } else silentChecks = 0;
-                    nextCheck = time + 500;
+            long lastTestHit = -1500L;
+            boolean ready = false;
+            long start = SystemClock.elapsedRealtime();
+            while (!cancelled) {
+                renewLock();
+                long now = SystemClock.elapsedRealtime();
+                if (now >= nextCheck) {
+                    String busy = busyReason(audio, ownSession, false);
+                    AudioRecordingConfiguration own = record.getActiveRecordingConfiguration();
+                    if (own != null && own.isClientSilenced()) busy = "own_capture_silenced";
+                    if (busy != null) {
+                        setPhase("PAUSED_AUDIO", busy);
+                        return null;
+                    }
+                    if (!ready && own == null && now - start > 5000L)
+                        throw new IllegalStateException("No active recording configuration");
+                    nextCheck = now + 500;
                 }
-                int read = record.read(pcm, pos, size - pos, AudioRecord.READ_BLOCKING);
+                // A nonblocking read keeps Stop responsive even if the driver stalls.
+                int read = record.read(pcm, pos, FRAME - pos, AudioRecord.READ_NON_BLOCKING);
                 if (read < 0) throw new IllegalStateException("Audio read: " + read);
-                if (cancelled) break;
-                if (read == 0) { SystemClock.sleep(10); continue; }
+                if (cancelled) return null;
+                if (read == 0) {
+                    if (!ready && now - start > 5000L)
+                        throw new IllegalStateException("No microphone samples");
+                    Thread.sleep(20);
+                    continue;
+                }
                 pos += read;
-                if (pos < size) continue;
+                if (pos < FRAME) continue;
                 pos = 0;
-                for (int i = 0; i < size; i++) frame[i] = pcm[i] / 32768.0f;
-                String detected = engine.accept(frame);
-                if (detected == null) continue;
-                if (!test) { hit = detected; break; }
+                AudioRecordingConfiguration own = record.getActiveRecordingConfiguration();
+                if (!ready && (own == null || own.isClientSilenced())) {
+                    if (now - start > 5000L) throw new IllegalStateException("Microphone not live");
+                    continue;
+                }
+                if (!ready) {
+                    ready = true;
+                    if (resuming) {
+                        count("session_resumes");
+                        Log.i(TAG, "MIC_REACQUIRED session=" + ownSession);
+                    }
+                    setPhase("LISTENING", "KWS_READY " + WakeEngine.label(phrase)
+                            + " threshold=" + threshold + " score=" + score + " test=" + test);
+                }
+                for (int i = 0; i < FRAME; i++) frame[i] = pcm[i] / 32768.0f;
+                String hit = engine.accept(frame);
+                if (hit == null) continue;
+                if (cancelled) return null;
+                if (!test) return hit;
                 long detectedAt = SystemClock.elapsedRealtime();
                 if (detectedAt - lastTestHit >= 1500) {
                     lastTestHit = detectedAt;
                     countHit();
-                    setStatus("KWS_TEST_HIT " + detected + " t=" + detectedAt);
-                } else {
-                    Log.i(TAG, "KWS_TEST_DUPLICATE " + detected);
-                }
+                    setStatus("KWS_TEST_HIT " + hit + " t=" + detectedAt);
+                } else Log.i(TAG, "KWS_TEST_DUPLICATE " + hit);
             }
-            if (hit == null && !cancelled && SystemClock.elapsedRealtime() >= deadline)
-                finish = "STOP: limit 30 minut";
-        } catch (Throwable error) {
-            hit = null;
-            finish = "ERROR: " + error.getClass().getSimpleName() + ": " + error.getMessage();
-            Log.e(TAG, finish, error);
+            return null;
         } finally {
-            // Release audio before any assistant request; no reacquire in this MVP.
-            if (record != null) {
-                try { record.stop(); } catch (RuntimeException ignored) {}
-                try { record.release(); } catch (RuntimeException ignored) {}
-            }
-            Log.i(TAG, "MIC_RELEASED");
-            try {
-                if (hit != null && !cancelled) {
-                    countHit();
-                    setStatus("KWS_HIT " + hit);
-                    finish = "Wykryto " + hit + " (tryb testowy)";
-                    if (!test) {
-                        SystemClock.sleep(300);
-                        if (!cancelled && !inCall(audio)) {
-                            CtsProtocol.Result result = CtsProtocol.requestAssistantSession();
-                            finish = "KWS_HIT " + hit + " | accepted=" + result.success + " | " + result.detail;
-                        } else finish = "STOP: anulowano wywolanie asystenta";
-                    }
+            releaseRecord(record);
+            engine.releaseStream();
+        }
+    }
+
+    private void runSession(int phrase, float threshold, float score, boolean test) {
+        AudioManager audio = getSystemService(AudioManager.class);
+        String finish = "Zatrzymano";
+        boolean resume = false;
+        try (WakeEngine engine = new WakeEngine()) {
+            engine.open(getAssets(), phrase, threshold, score);
+            while (!cancelled) {
+                String reason = busyReason(audio, -1, false);
+                if (reason != null) {
+                    setPhase("PAUSED_AUDIO", reason);
+                    waitForQuiet(audio, false);
                 }
-            } catch (Throwable error) {
-                finish = "LAUNCH_ERROR: " + error;
+                if (cancelled) break;
+                String hit = capture(engine, audio, phrase, threshold, score, test, resume);
+                resume = true;
+                if (cancelled) break;
+                if (hit == null) {
+                    waitForQuiet(audio, false);
+                    continue;
+                }
+                countHit();
+                setPhase("ASSISTANT_PENDING", "KWS_HIT " + hit + " | mikrofon zwolniony");
+                Thread.sleep(300);
+                if (cancelled) break;
+                reason = busyReason(audio, -1, false);
+                if (reason != null) {
+                    setPhase("PAUSED_AUDIO", "Nie otwarto asystenta: " + reason);
+                    waitForQuiet(audio, false);
+                    continue;
+                }
+                CtsProtocol.Result result = CtsProtocol.requestAssistantSession();
+                Log.i(TAG, "ASSISTANT_REQUEST accepted=" + result.success + " | " + result.detail);
+                setPhase("WAITING_ASSISTANT", result.success
+                        ? "Gemini - oczekiwanie na zwolnienie audio"
+                        : "Wywolanie nieudane; wznowienie po przerwie: " + result.detail);
+                waitForQuiet(audio, true);
+                if (!cancelled) setStatus("RESUME_REQUEST");
+            }
+        } catch (InterruptedException stopped) {
+            if (!cancelled) {
+                finish = "ERROR: interrupted";
+                Log.e(TAG, finish, stopped);
+            }
+        } catch (Throwable error) {
+            if (!cancelled) {
+                finish = "ERROR: " + error.getClass().getSimpleName() + ": " + error.getMessage();
                 Log.e(TAG, finish, error);
-            } finally {
-                setStatus(finish);
-                releaseLock();
+            }
+        } finally {
+            releaseLock();
+            String last = finish;
+            main.post(() -> {
+                if (destroyed) return;
+                phase = "STOPPED";
+                setStatus(last);
                 stopForeground(STOP_FOREGROUND_REMOVE);
                 stopSelf();
-            }
+            });
+        }
+    }
+
+    private synchronized void renewLock() {
+        if (cancelled || destroyed || lock == null) return;
+        long now = SystemClock.elapsedRealtime();
+        if (!lock.isHeld() || now >= nextRenew) {
+            lock.acquire(LOCK_MS);
+            nextRenew = now + RENEW_MS;
         }
     }
 
@@ -229,8 +369,10 @@ public final class WakeService extends Service {
 
     @Override public void onDestroy() {
         cancelled = true;
+        destroyed = true;
+        if (worker != null) worker.interrupt();
         active = false;
-        // Worker releases its own AudioRecord. WakeLock also has a safety timeout.
+        phase = "STOPPED";
         releaseLock();
         super.onDestroy();
     }

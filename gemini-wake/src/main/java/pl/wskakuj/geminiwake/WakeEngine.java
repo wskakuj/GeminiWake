@@ -47,6 +47,10 @@ final class WakeEngine implements AutoCloseable {
         config.setKeywordsThreshold(threshold);
         config.setNumTrailingBlanks(1);
         spotter = new KeywordSpotter(assets, config);
+    }
+
+    void newStream(int phrase) {
+        releaseStream();
         stream = spotter.createStream(keyword(phrase));
         if (stream == null || stream.getPtr() == 0) {
             stream = null;
@@ -67,13 +71,19 @@ final class WakeEngine implements AutoCloseable {
         return null;
     }
 
+    void releaseStream() {
+        OnlineStream old = stream;
+        stream = null;
+        if (old != null) old.release();
+    }
+
     @Override public void close() {
         try {
-            if (stream != null) stream.release();
+            releaseStream();
         } finally {
-            stream = null;
-            if (spotter != null) spotter.release();
+            KeywordSpotter old = spotter;
             spotter = null;
+            if (old != null) old.release();
         }
     }
 }
