@@ -22,10 +22,10 @@ import android.widget.TextView;
 
 public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private TextView status, sensitivity;
+    private TextView status, sensitivity, boostLabel;
     private RadioGroup phrases;
     private RadioButton google, gemini;
-    private SeekBar threshold;
+    private SeekBar threshold, boost;
     private CheckBox test;
     private Button start, stop, manual;
     private SharedPreferences prefs;
@@ -42,10 +42,10 @@ public final class MainActivity extends Activity {
         layout.setPadding(p, p, p, p);
         TextView title = new TextView(this);
         title.setTextSize(28);
-        title.setText("GeminiWake 0.1.0");
+        title.setText("GeminiWake 0.1.1");
         layout.addView(title);
         TextView desc = new TextView(this);
-        desc.setText("Lokalne wykrywanie frazy. Mikrofon jest aktywny tylko po Start; brak zapisu audio i wysylania do sieci. Po wykryciu frazy nasluchiwanie zakonczy sie. Wznow je recznie. Limit sesji: 30 minut.");
+        desc.setText("Lokalne wykrywanie frazy. Mikrofon jest aktywny tylko po Start; brak zapisu audio i wysylania do sieci. W trybie normalnym nasluchiwanie konczy sie po trafieniu. W trybie testowym liczy kolejne trafienia do Stop. Limit sesji: 30 minut.");
         layout.addView(desc);
         phrases = new RadioGroup(this);
         google = new RadioButton(this); google.setId(android.view.View.generateViewId());
@@ -57,8 +57,8 @@ public final class MainActivity extends Activity {
         sensitivity = new TextView(this);
         layout.addView(sensitivity);
         threshold = new SeekBar(this);
-        threshold.setMax(60);
-        threshold.setProgress(Math.round(prefs.getFloat("threshold", 0.40f) * 100) - 20);
+        threshold.setMax(75);
+        threshold.setProgress(Math.round(prefs.getFloat("threshold", 0.20f) * 100) - 5);
         threshold.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int progress, boolean user) { showThreshold(); }
             @Override public void onStartTrackingTouch(SeekBar s) {}
@@ -66,8 +66,20 @@ public final class MainActivity extends Activity {
         });
         layout.addView(threshold);
         showThreshold();
+        boostLabel = new TextView(this);
+        layout.addView(boostLabel);
+        boost = new SeekBar(this);
+        boost.setMax(30);
+        boost.setProgress(Math.round((prefs.getFloat("score", 2.5f) - 1f) * 10));
+        boost.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean user) { showBoost(); }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        layout.addView(boost);
+        showBoost();
         test = new CheckBox(this);
-        test.setText("Tryb testowy - tylko wykrycie, bez otwierania Gemini");
+        test.setText("Tryb testowy - licz kolejne trafienia bez otwierania Gemini");
         test.setChecked(prefs.getBoolean("test", false));
         layout.addView(test);
         start = new Button(this); start.setText("Start nasluchiwania");
@@ -99,16 +111,21 @@ public final class MainActivity extends Activity {
 
     private void showThreshold() {
         sensitivity.setText("Prog detekcji: " + String.format(java.util.Locale.US, "%.2f",
-                (threshold.getProgress() + 20) / 100f) + " (nizszy = czulszy)");
+                (threshold.getProgress() + 5) / 100f) + " (nizszy = czulszy)");
+    }
+    private void showBoost() {
+        boostLabel.setText("Waga frazy: " + String.format(java.util.Locale.US, "%.1f",
+                1f + boost.getProgress() / 10f) + " (wyzsza = czulsza)");
     }
     private void render() {
         boolean listening = WakeService.active;
         start.setEnabled(!listening); stop.setEnabled(listening); manual.setEnabled(!listening);
         google.setEnabled(!listening); gemini.setEnabled(!listening); threshold.setEnabled(!listening);
-        test.setEnabled(!listening);
+        test.setEnabled(!listening); boost.setEnabled(!listening);
         String service = Settings.Secure.getString(getContentResolver(), "voice_interaction_service");
         status.setText((listening ? "AKTYWNY" : "ZATRZYMANY") + "\n"
-                + prefs.getString("last_status", "Gotowy") + "\nWykrycia: " + prefs.getInt("hits", 0)
+                + prefs.getString("last_status", "Gotowy") + "\nWykrycia w sesji: " + prefs.getInt("session_hits", 0)
+                + "\nWykrycia lacznie: " + prefs.getInt("hits", 0)
                 + "\nDomyslny asystent: " + service);
     }
     private void arm() {
@@ -123,12 +140,13 @@ public final class MainActivity extends Activity {
             return; // User presses Start explicitly after granting.
         }
         int phrase = phrases.getCheckedRadioButtonId() == gemini.getId() ? 1 : 0;
-        float t = (threshold.getProgress() + 20) / 100f;
+        float t = (threshold.getProgress() + 5) / 100f;
+        float score = 1f + boost.getProgress() / 10f;
         boolean onlyTest = test.isChecked();
-        prefs.edit().putInt("phrase", phrase).putFloat("threshold", t).putBoolean("test", onlyTest).apply();
+        prefs.edit().putInt("phrase", phrase).putFloat("threshold", t).putFloat("score", score).putBoolean("test", onlyTest).apply();
         try {
             startForegroundService(new Intent(this, WakeService.class).setAction(WakeService.START)
-                    .putExtra("phrase", phrase).putExtra("threshold", t).putExtra("test", onlyTest));
+                    .putExtra("phrase", phrase).putExtra("threshold", t).putExtra("score", score).putExtra("test", onlyTest));
         } catch (RuntimeException error) {
             prefs.edit().putString("last_status", "START_ERROR: " + error).apply();
         }

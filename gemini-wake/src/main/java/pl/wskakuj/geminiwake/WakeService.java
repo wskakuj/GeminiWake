@@ -19,7 +19,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
-/** Explicitly armed microphone service. Ends after a hit, Stop, a call, or 30 minutes. */
+/** Explicitly armed microphone service. Test mode continues after hits; normal mode is one-shot. */
 public final class WakeService extends Service {
     static final String TAG = "GeminiWake";
     static final String START = "pl.wskakuj.geminiwake.START";
@@ -49,8 +49,10 @@ public final class WakeService extends Service {
         }
         if (worker != null) return START_NOT_STICKY;
         int phrase = intent.getIntExtra("phrase", 0) == 1 ? 1 : 0;
-        float requested = intent.getFloatExtra("threshold", 0.40f);
-        final float threshold = Float.isFinite(requested) ? Math.max(0.20f, Math.min(0.80f, requested)) : 0.40f;
+        float requested = intent.getFloatExtra("threshold", 0.20f);
+        final float threshold = Float.isFinite(requested) ? Math.max(0.05f, Math.min(0.80f, requested)) : 0.20f;
+        float requestedScore = intent.getFloatExtra("score", 2.5f);
+        final float score = Float.isFinite(requestedScore) ? Math.max(1.0f, Math.min(4.0f, requestedScore)) : 2.5f;
         boolean test = intent.getBooleanExtra("test", false);
         try {
             NotificationManager nm = getSystemService(NotificationManager.class);
@@ -72,8 +74,9 @@ public final class WakeService extends Service {
         }
         cancelled = false;
         active = true;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("session_hits", 0).apply();
         setStatus("Ladowanie modelu...");
-        worker = new Thread(() -> runOnce(phrase, threshold, test), "gemini-wake-audio");
+        worker = new Thread(() -> runOnce(phrase, threshold, score, test), "gemini-wake-audio");
         worker.start();
         return START_NOT_STICKY;
     }
@@ -106,7 +109,13 @@ public final class WakeService extends Service {
                 || mode == AudioManager.MODE_RINGTONE;
     }
 
-    private void runOnce(int phrase, float threshold, boolean test) {
+    private void countHit() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        prefs.edit().putInt("hits", prefs.getInt("hits", 0) + 1)
+                .putInt("session_hits", prefs.getInt("session_hits", 0) + 1).apply();
+    }
+
+    private void runOnce(int phrase, float threshold, float score, boolean test) {
         AudioRecord record = null;
         String hit = null;
         String finish = "Zatrzymano";
@@ -114,7 +123,7 @@ public final class WakeService extends Service {
         long deadline = SystemClock.elapsedRealtime() + SESSION_MS;
         try (WakeEngine engine = new WakeEngine()) {
             if (inCall(audio)) throw new IllegalStateException("Trwa rozmowa");
-            engine.open(getAssets(), phrase, threshold);
+            engine.open(getAssets(), phrase, threshold, score);
             if (cancelled) return;
             final int size = 1280;
             int min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO,
@@ -132,7 +141,7 @@ public final class WakeService extends Service {
             record.startRecording();
             if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                 throw new IllegalStateException("Microphone not recording");
-            setStatus("KWS_READY " + WakeEngine.label(phrase) + " threshold=" + threshold + " test=" + test);
+            setStatus("KWS_READY " + WakeEngine.label(phrase) + " threshold=" + threshold + " score=" + score + " paths=8 test=" + test);
             getSystemService(NotificationManager.class).notify(NOTICE,
                     notification("Powiedz: " + WakeEngine.label(phrase)));
             short[] pcm = new short[size];
@@ -140,6 +149,7 @@ public final class WakeService extends Service {
             int pos = 0;
             int silentChecks = 0;
             long nextCheck = 0;
+            long lastTestHit = -1500;
             while (!cancelled && SystemClock.elapsedRealtime() < deadline) {
                 long time = SystemClock.elapsedRealtime();
                 if (time >= nextCheck) {
@@ -158,8 +168,17 @@ public final class WakeService extends Service {
                 if (pos < size) continue;
                 pos = 0;
                 for (int i = 0; i < size; i++) frame[i] = pcm[i] / 32768.0f;
-                hit = engine.accept(frame);
-                if (hit != null) break;
+                String detected = engine.accept(frame);
+                if (detected == null) continue;
+                if (!test) { hit = detected; break; }
+                long detectedAt = SystemClock.elapsedRealtime();
+                if (detectedAt - lastTestHit >= 1500) {
+                    lastTestHit = detectedAt;
+                    countHit();
+                    setStatus("KWS_TEST_HIT " + detected + " t=" + detectedAt);
+                } else {
+                    Log.i(TAG, "KWS_TEST_DUPLICATE " + detected);
+                }
             }
             if (hit == null && !cancelled && SystemClock.elapsedRealtime() >= deadline)
                 finish = "STOP: limit 30 minut";
@@ -176,8 +195,7 @@ public final class WakeService extends Service {
             Log.i(TAG, "MIC_RELEASED");
             try {
                 if (hit != null && !cancelled) {
-                    SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-                    prefs.edit().putInt("hits", prefs.getInt("hits", 0) + 1).apply();
+                    countHit();
                     setStatus("KWS_HIT " + hit);
                     finish = "Wykryto " + hit + " (tryb testowy)";
                     if (!test) {

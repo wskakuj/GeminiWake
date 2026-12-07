@@ -20,10 +20,10 @@ final class WakeEngine implements AutoCloseable {
     static String keyword(int phrase) {
         return phrase == 1
             ? "HH EY1 JH EH1 M AH0 N AY2 @Hey_Gemini"
-            : "HH EY1 G UW1 G AH0 L @Hey_Google";
+            : "HH EY1 G UW1 G AH0 L @Hey_Google/HH EY1 G UW1 G L @Hey_Google_reduced/HH EY1 G UW1 G IH0 L @Hey_Google_variant";
     }
 
-    void open(AssetManager assets, int phrase, float threshold) {
+    void open(AssetManager assets, int phrase, float threshold, float score) {
         OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig();
         transducer.setEncoder(DIR + "encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx");
         transducer.setDecoder(DIR + "decoder-epoch-13-avg-2-chunk-16-left-64.onnx");
@@ -41,9 +41,9 @@ final class WakeEngine implements AutoCloseable {
         KeywordSpotterConfig config = new KeywordSpotterConfig();
         config.setFeatConfig(feat);
         config.setModelConfig(model);
-        config.setMaxActivePaths(4);
+        config.setMaxActivePaths(8);
         config.setKeywordsFile(DIR + "empty_keywords.txt");
-        config.setKeywordsScore(1.5f);
+        config.setKeywordsScore(score);
         config.setKeywordsThreshold(threshold);
         config.setNumTrailingBlanks(1);
         spotter = new KeywordSpotter(assets, config);
@@ -59,7 +59,10 @@ final class WakeEngine implements AutoCloseable {
         while (spotter.isReady(stream)) {
             spotter.decode(stream);
             String detected = spotter.getResult(stream).getKeyword();
-            if (detected != null && !detected.isEmpty()) return detected;
+            if (detected != null && !detected.isEmpty()) {
+                spotter.reset(stream);
+                return detected;
+            }
         }
         return null;
     }
