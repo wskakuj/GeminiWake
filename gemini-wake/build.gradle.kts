@@ -1,19 +1,63 @@
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.file.RegularFileProperty
+import javax.inject.Inject
+
 plugins {
     id("com.android.application") version "9.3.1"
 }
 
-val prepareWakeAssets by tasks.registering(Sync::class) {
-    into(layout.buildDirectory.dir("generated/wakeAssets"))
-    from("../app/src/main/assets/kws") {
-        include("*.onnx", "tokens.txt", "empty_keywords.txt")
-        into("kws")
+abstract class PrepareWakeAssets : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val kwsDirectory: DirectoryProperty
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sherpaDirectory: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val licenseFile: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val noticeFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Inject
+    abstract val fileOperations: FileSystemOperations
+
+    @TaskAction
+    fun prepare() {
+        fileOperations.sync {
+            into(outputDirectory.get().asFile)
+            from(kwsDirectory.get().asFile) {
+                include("*.onnx", "tokens.txt", "empty_keywords.txt")
+                into("kws")
+            }
+            from(licenseFile.get().asFile) {
+                into("licenses")
+                rename { "GeminiWake-GPL-3.0.txt" }
+            }
+            from(noticeFile.get().asFile) { into("licenses") }
+            from(sherpaDirectory.get().file("LICENSE").asFile) {
+                into("licenses")
+                rename { "sherpa-onnx-Apache-2.0.txt" }
+            }
+            from(sherpaDirectory.get().file("VERSION").asFile) { into("licenses") }
+        }
     }
-    from("LICENSE") { into("licenses"); rename { "GeminiWake-GPL-3.0.txt" } }
-    from("NOTICE.md") { into("licenses") }
-    from("../third_party/sherpa-onnx/v1.13.4/LICENSE") {
-        into("licenses"); rename { "sherpa-onnx-Apache-2.0.txt" }
-    }
-    from("../third_party/sherpa-onnx/v1.13.4/VERSION") { into("licenses") }
+}
+
+val prepareWakeAssets = tasks.register<PrepareWakeAssets>("prepareWakeAssets") {
+    kwsDirectory.set(layout.projectDirectory.dir("../app/src/main/assets/kws"))
+    sherpaDirectory.set(layout.projectDirectory.dir("../third_party/sherpa-onnx/v1.13.4"))
+    licenseFile.set(layout.projectDirectory.file("LICENSE"))
+    noticeFile.set(layout.projectDirectory.file("NOTICE.md"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/wakeAssets"))
 }
 android {
     namespace = "pl.wskakuj.geminiwake"
@@ -26,7 +70,6 @@ android {
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
     }
-    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/wakeAssets"))
     sourceSets.getByName("main").jniLibs.srcDir("../app/src/main/jniLibs")
     androidResources { noCompress += listOf("onnx", "txt") }
     compileOptions {
@@ -38,7 +81,11 @@ android {
         resources.merges += listOf("META-INF/LICENSE.md", "META-INF/CONTRIBUTORS.md")
     }
 }
-tasks.named("preBuild").configure { dependsOn(prepareWakeAssets) }
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(
+        prepareWakeAssets, PrepareWakeAssets::outputDirectory
+    )
+}
 dependencies {
     implementation(files("../app/libs/sherpa-onnx-1.13.4-classes.jar"))
     implementation("org.jetbrains.kotlin:kotlin-stdlib:2.4.10")
