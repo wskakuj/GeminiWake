@@ -1,0 +1,36 @@
+name: Build GeminiWake Probe
+on:
+  push:
+    branches: [gemini-probe-v0.0.1]
+    paths: ['gemini-probe/**', '.github/workflows/gemini-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew -p gemini-probe --no-daemon assembleDebug
+      - name: Verify and collect APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk="$(find gemini-probe/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -n "$apk"
+          cp "$apk" dist/GeminiWake-Probe-0.0.1.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose dist/GeminiWake-Probe-0.0.1.apk
+          (cd dist && sha256sum GeminiWake-Probe-0.0.1.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GeminiWake-Probe-0.0.1
+          path: dist/
