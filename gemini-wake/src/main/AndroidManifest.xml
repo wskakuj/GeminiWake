@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Optional, explicit user grant for opening a visible activity after boot.
+         Never used to draw an overlay or to start microphone capture from a receiver. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-feature android:name="android.hardware.microphone" android:required="true"/>
     <application android:allowBackup="false" android:label="GeminiWake"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -14,6 +18,14 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".BootResumeActivity" android:exported="false"
+            android:excludeFromRecents="true" android:launchMode="singleTop"
+            android:taskAffinity="pl.wskakuj.geminiwake.boot"/>
+        <receiver android:name=".BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
         <service android:name=".WakeService" android:exported="false"
             android:foregroundServiceType="microphone"/>
     </application>

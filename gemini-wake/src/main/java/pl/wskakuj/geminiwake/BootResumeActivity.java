@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package pl.wskakuj.geminiwake;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.KeyguardManager;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/** Visible, unlocked activity; explicitly opted-in resume. Never dismisses keyguard or turns on screen. */
+public final class BootResumeActivity extends Activity {
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private boolean resumed, requested, stopped;
+    private TextView message;
+    private final Runnable attempt = this::tryResume;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (!BootReceiver.eligible(this)) { finish(); return; }
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int p = (int) (24 * getResources().getDisplayMetrics().density);
+        layout.setPadding(p, p, p, p);
+        message = new TextView(this);
+        message.setTextSize(20);
+        message.setText("GeminiWake: wznowienie nasłuchiwania po restarcie.");
+        layout.addView(message);
+        Button cancel = new Button(this);
+        cancel.setText("Anuluj wznowienie");
+        cancel.setOnClickListener(v -> {
+            stopped = true;
+            ui.removeCallbacksAndMessages(null);
+            getSharedPreferences(WakeService.PREFS, MODE_PRIVATE).edit()
+                    .putBoolean("armed", false).apply();
+            BootReceiver.cancelNotice(this);
+            if (requested) {
+                try { startService(new Intent(this, WakeService.class).setAction(WakeService.STOP)); }
+                catch (RuntimeException ignored) {}
+            }
+            finish();
+        });
+        layout.addView(cancel);
+        Button retry = new Button(this);
+        retry.setText("Wznów teraz");
+        retry.setOnClickListener(v -> {
+            ui.removeCallbacks(attempt);
+            tryResume();
+        });
+        layout.addView(retry);
+        setContentView(layout);
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        schedule();
+    }
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) schedule();
+        else ui.removeCallbacks(attempt);
+    }
+    private void schedule() {
+        if (resumed && hasWindowFocus() && !requested && !stopped && message != null) {
+            ui.removeCallbacks(attempt);
+            ui.postDelayed(attempt, 1200L);
+        }
+    }
+    private void tryResume() {
+        if (!resumed || !hasWindowFocus() || requested || stopped || message == null) return;
+        if (!BootReceiver.eligible(this)) { finish(); return; }
+        if (WakeService.active) { BootReceiver.cancelNotice(this); finish(); return; }
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        if (keyguard == null || keyguard.isKeyguardLocked()) {
+            message.setText("Odblokuj telefon, aby wznowić nasłuchiwanie.");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                || (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED)) {
+            message.setText("Otwórz GeminiWake i przyznaj mikrofon oraz powiadomienia.");
+            return;
+        }
+        SharedPreferences p = getSharedPreferences(WakeService.PREFS, MODE_PRIVATE);
+        try {
+            startForegroundService(new Intent(this, WakeService.class).setAction(WakeService.START)
+                    .putExtra("phrase", p.getInt("phrase", 0))
+                    .putExtra("threshold", p.getFloat("threshold", 0.05f))
+                    .putExtra("score", p.getFloat("score", 3.5f))
+                    .putExtra("eco", p.getBoolean("eco", false))
+                    .putExtra("test", false));
+            requested = true;
+            message.setText("Uruchamianie nasłuchiwania...");
+            awaitService(android.os.SystemClock.elapsedRealtime() + 5000);
+        } catch (RuntimeException error) {
+            message.setText("System zablokował start. Spróbuj ponownie w GeminiWake.");
+            android.util.Log.w(WakeService.TAG, "BOOT_RESUME_FAILED", error);
+        }
+    }
+    private void awaitService(long until) {
+        if (stopped || isFinishing() || isDestroyed()) return;
+        if (WakeService.active) {
+            BootReceiver.cancelNotice(this);
+            android.util.Log.i(WakeService.TAG, "BOOT_RESUME_SERVICE_STARTED");
+            finish();
+        } else if (android.os.SystemClock.elapsedRealtime() >= until) {
+            requested = false;
+            message.setText("Nie potwierdzono startu. Naciśnij Wznów teraz albo otwórz GeminiWake.");
+        } else ui.postDelayed(() -> awaitService(until), 250);
+    }
+    @Override protected void onPause() {
+        resumed = false;
+        ui.removeCallbacks(attempt);
+        super.onPause();
+    }
+    @Override protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+}

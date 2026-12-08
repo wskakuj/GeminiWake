@@ -38,6 +38,7 @@ public final class WakeService extends Service {
     static volatile boolean active;
     static volatile String status = "Nie nasluchuje";
     static volatile String phase = "STOPPED";
+    static volatile SessionMetrics metrics;
     private volatile boolean cancelled;
     private volatile boolean destroyed;
     private volatile Thread worker;
@@ -50,6 +51,8 @@ public final class WakeService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();
         if (STOP.equals(action)) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("armed", false).apply();
+            BootReceiver.cancelNotice(this);
             cancelled = true;
             if (worker == null) stopSelf();
             else worker.interrupt();
@@ -66,6 +69,7 @@ public final class WakeService extends Service {
         float requestedScore = intent.getFloatExtra("score", 3.5f);
         final float score = Float.isFinite(requestedScore) ? Math.max(1.0f, Math.min(4.0f, requestedScore)) : 3.5f;
         boolean test = intent.getBooleanExtra("test", false);
+        boolean eco = intent.getBooleanExtra("eco", false);
         try {
             NotificationManager nm = getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL, "GeminiWake: nasluchiwanie",
@@ -87,9 +91,15 @@ public final class WakeService extends Service {
         cancelled = false;
         active = true;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putInt("session_hits", 0).putInt("session_resumes", 0).apply();
-        setPhase("LOADING", "Ladowanie modelu");
-        worker = new Thread(() -> runSession(phrase, threshold, score, test), "gemini-wake-audio");
+                .putInt("session_hits", 0).putInt("session_resumes", 0)
+                .putBoolean("armed", !test).apply();
+        BootReceiver.cancelNotice(this);
+        SessionMetrics session = new SessionMetrics(SystemClock.elapsedRealtime(),
+                android.os.Process.getElapsedCpuTime());
+        metrics = session;
+        setPhase("LOADING", "Ladowanie modelu; eco=" + eco);
+        worker = new Thread(() -> runSession(phrase, threshold, score, test, eco, session),
+                "gemini-wake-audio");
         worker.start();
         return START_NOT_STICKY;
     }
@@ -164,7 +174,7 @@ public final class WakeService extends Service {
 
     /** After a session request, give Gemini time to acquire audio. Wait for continuous quiet;
      * if assistant recording remains active, wait indefinitely rather than steal the microphone. */
-    private void waitForQuiet(AudioManager audio, boolean afterAssistant) throws InterruptedException {
+    private void waitForQuiet(AudioManager audio, boolean afterAssistant, boolean eco) throws InterruptedException {
         QuietGate gate = new QuietGate(SystemClock.elapsedRealtime(),
                 afterAssistant ? 8000L : 0L, afterAssistant ? 4000L : 2000L);
         String lastReason = null;
@@ -175,7 +185,7 @@ public final class WakeService extends Service {
             if (reason == null && lastReason != null) Log.i(TAG, "AUDIO_IDLE");
             lastReason = reason;
             if (gate.ready(SystemClock.elapsedRealtime(), reason != null)) return;
-            Thread.sleep(POLL_MS);
+            Thread.sleep(eco ? 500L : POLL_MS);
         }
     }
 
@@ -212,7 +222,8 @@ public final class WakeService extends Service {
 
     /** Runs until a wake hit, a competing audio client, or explicit cancellation. */
     private String capture(WakeEngine engine, AudioManager audio, int phrase, float threshold,
-                           float score, boolean test, boolean resuming) throws InterruptedException {
+                           float score, boolean test, boolean resuming, boolean eco,
+                           SessionMetrics session) throws InterruptedException {
         AudioRecord record = null;
         try {
             engine.newStream(phrase);
@@ -228,9 +239,9 @@ public final class WakeService extends Service {
             boolean ready = false;
             long start = SystemClock.elapsedRealtime();
             while (!cancelled) {
-                renewLock();
                 long now = SystemClock.elapsedRealtime();
                 if (now >= nextCheck) {
+                    renewLock();
                     String busy = busyReason(audio, ownSession, false);
                     AudioRecordingConfiguration own = record.getActiveRecordingConfiguration();
                     if (own != null && own.isClientSilenced()) busy = "own_capture_silenced";
@@ -249,25 +260,26 @@ public final class WakeService extends Service {
                 if (read == 0) {
                     if (!ready && now - start > 5000L)
                         throw new IllegalStateException("No microphone samples");
-                    Thread.sleep(20);
+                    Thread.sleep(eco ? 60L : 20L);
                     continue;
                 }
                 pos += read;
                 if (pos < FRAME) continue;
                 pos = 0;
-                AudioRecordingConfiguration own = record.getActiveRecordingConfiguration();
-                if (!ready && (own == null || own.isClientSilenced())) {
-                    if (now - start > 5000L) throw new IllegalStateException("Microphone not live");
-                    continue;
-                }
                 if (!ready) {
+                    AudioRecordingConfiguration own = record.getActiveRecordingConfiguration();
+                    if (own == null || own.isClientSilenced()) {
+                        if (now - start > 5000L) throw new IllegalStateException("Microphone not live");
+                        continue;
+                    }
                     ready = true;
+                    session.captureStarted(SystemClock.elapsedRealtime());
                     if (resuming) {
                         count("session_resumes");
                         Log.i(TAG, "MIC_REACQUIRED session=" + ownSession);
                     }
                     setPhase("LISTENING", "KWS_READY " + WakeEngine.label(phrase)
-                            + " threshold=" + threshold + " score=" + score + " test=" + test);
+                            + " threshold=" + threshold + " score=" + score + " test=" + test + " eco=" + eco);
                 }
                 for (int i = 0; i < FRAME; i++) frame[i] = pcm[i] / 32768.0f;
                 String hit = engine.accept(frame);
@@ -284,11 +296,13 @@ public final class WakeService extends Service {
             return null;
         } finally {
             releaseRecord(record);
+            session.captureEnded(SystemClock.elapsedRealtime());
             engine.releaseStream();
         }
     }
 
-    private void runSession(int phrase, float threshold, float score, boolean test) {
+    private void runSession(int phrase, float threshold, float score, boolean test, boolean eco,
+                            SessionMetrics session) {
         AudioManager audio = getSystemService(AudioManager.class);
         String finish = "Zatrzymano";
         boolean resume = false;
@@ -298,14 +312,14 @@ public final class WakeService extends Service {
                 String reason = busyReason(audio, -1, false);
                 if (reason != null) {
                     setPhase("PAUSED_AUDIO", reason);
-                    waitForQuiet(audio, false);
+                    waitForQuiet(audio, false, eco);
                 }
                 if (cancelled) break;
-                String hit = capture(engine, audio, phrase, threshold, score, test, resume);
+                String hit = capture(engine, audio, phrase, threshold, score, test, resume, eco, session);
                 resume = true;
                 if (cancelled) break;
                 if (hit == null) {
-                    waitForQuiet(audio, false);
+                    waitForQuiet(audio, false, eco);
                     continue;
                 }
                 countHit();
@@ -315,7 +329,7 @@ public final class WakeService extends Service {
                 reason = busyReason(audio, -1, false);
                 if (reason != null) {
                     setPhase("PAUSED_AUDIO", "Nie otwarto asystenta: " + reason);
-                    waitForQuiet(audio, false);
+                    waitForQuiet(audio, false, eco);
                     continue;
                 }
                 CtsProtocol.Result result = CtsProtocol.requestAssistantSession();
@@ -323,7 +337,7 @@ public final class WakeService extends Service {
                 setPhase("WAITING_ASSISTANT", result.success
                         ? "Gemini - oczekiwanie na zwolnienie audio"
                         : "Wywolanie nieudane; wznowienie po przerwie: " + result.detail);
-                waitForQuiet(audio, true);
+                waitForQuiet(audio, true, eco);
                 if (!cancelled) setStatus("RESUME_REQUEST");
             }
         } catch (InterruptedException stopped) {
@@ -338,6 +352,17 @@ public final class WakeService extends Service {
             }
         } finally {
             releaseLock();
+            SessionMetrics.Snapshot summary = session.finish(SystemClock.elapsedRealtime(),
+                    android.os.Process.getElapsedCpuTime());
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putLong("last_elapsed_ms", summary.elapsedMs)
+                    .putLong("last_capture_ms", summary.captureMs)
+                    .putLong("last_cpu_ms", summary.cpuMs).apply();
+            Log.i(TAG, "SESSION_STATS elapsedMs=" + summary.elapsedMs
+                    + " captureMs=" + summary.captureMs + " cpuMs=" + summary.cpuMs
+                    + " eco=" + eco);
+            if (!cancelled && !"Zatrzymano".equals(finish))
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("armed", false).apply();
             String last = finish;
             main.post(() -> {
                 if (destroyed) return;

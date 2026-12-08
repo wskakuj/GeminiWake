@@ -22,11 +22,11 @@ import android.widget.TextView;
 
 public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private TextView status, sensitivity, boostLabel;
+    private TextView status, sensitivity, boostLabel, bootInfo, stats;
     private RadioGroup phrases;
     private RadioButton google, gemini;
     private SeekBar threshold, boost;
-    private CheckBox test;
+    private CheckBox test, eco, bootResume, bootAuto;
     private Button start, stop, manual;
     private SharedPreferences prefs;
     private final Runnable refresh = new Runnable() {
@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
         layout.setPadding(p, p, p, p);
         TextView title = new TextView(this);
         title.setTextSize(28);
-        title.setText("GeminiWake 0.2.0");
+        title.setText("GeminiWake 0.3.0");
         layout.addView(title);
         TextView desc = new TextView(this);
         desc.setText("Lokalne wykrywanie frazy. Mikrofon jest aktywny tylko po Start; brak zapisu audio i wysylania do sieci. Nasluchuje do Stop. Po wywolaniu Gemini wznawia nasluchiwanie, gdy audio jest wolne. Tryb testowy nie otwiera Gemini. Stale nasluchiwanie moze zwiekszyc zuzycie baterii.");
@@ -82,11 +82,51 @@ public final class MainActivity extends Activity {
         test.setText("Tryb testowy - licz kolejne trafienia bez otwierania Gemini");
         test.setChecked(prefs.getBoolean("test", false));
         layout.addView(test);
+        eco = new CheckBox(this);
+        eco.setText("Tryb energooszczędny (eksperymentalny)");
+        eco.setChecked(prefs.getBoolean("eco", false));
+        layout.addView(eco);
+        TextView ecoDesc = new TextView(this);
+        ecoDesc.setText("Rzadsze odpytywanie mikrofonu i stanu audio. Model i czułość bez zmian. Może zwiększyć opóźnienie.");
+        layout.addView(ecoDesc);
+        bootResume = new CheckBox(this);
+        bootResume.setText("Wznów po restarcie, jeśli nasłuchiwanie było włączone");
+        bootResume.setChecked(prefs.getBoolean("boot_resume", false));
+        layout.addView(bootResume);
+        bootAuto = new CheckBox(this);
+        bootAuto.setText("Automatycznie otwórz widoczne okno po odblokowaniu (opcjonalne)");
+        bootAuto.setChecked(prefs.getBoolean("boot_auto", false));
+        layout.addView(bootAuto);
+        Button overlay = new Button(this);
+        overlay.setText("Ustaw uprawnienie do wyświetlania nad innymi aplikacjami");
+        overlay.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:" + getPackageName())));
+            } catch (RuntimeException error) {
+                android.widget.Toast.makeText(this, "Otwórz ustawienia specjalnych uprawnień ręcznie.",
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
+        layout.addView(overlay);
+        bootInfo = new TextView(this);
+        layout.addView(bootInfo);
+        bootResume.setOnCheckedChangeListener((b, enabled) -> {
+            prefs.edit().putBoolean("boot_resume", enabled).apply();
+            if (!enabled) BootReceiver.cancelNotice(this);
+            render();
+        });
+        bootAuto.setOnCheckedChangeListener((b, enabled) -> {
+            prefs.edit().putBoolean("boot_auto", enabled).apply();
+            render();
+        });
         start = new Button(this); start.setText("Start nasluchiwania");
         start.setOnClickListener(v -> arm());
         layout.addView(start);
         stop = new Button(this); stop.setText("Stop");
         stop.setOnClickListener(v -> {
+            prefs.edit().putBoolean("armed", false).apply();
+            BootReceiver.cancelNotice(this);
             try {
                 startService(new Intent(this, WakeService.class).setAction(WakeService.STOP));
             } catch (RuntimeException ignored) {}
@@ -103,6 +143,9 @@ public final class MainActivity extends Activity {
         status = new TextView(this);
         status.setTextSize(16);
         layout.addView(status);
+        stats = new TextView(this);
+        stats.setTextSize(15);
+        layout.addView(stats);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(layout);
         setContentView(scroll);
@@ -121,13 +164,34 @@ public final class MainActivity extends Activity {
         boolean listening = WakeService.active;
         start.setEnabled(!listening); stop.setEnabled(listening); manual.setEnabled(!listening);
         google.setEnabled(!listening); gemini.setEnabled(!listening); threshold.setEnabled(!listening);
-        test.setEnabled(!listening); boost.setEnabled(!listening);
+        test.setEnabled(!listening); boost.setEnabled(!listening); eco.setEnabled(!listening);
+        bootAuto.setEnabled(bootResume.isChecked());
+        bootInfo.setText("Po restarcie: " + (!bootResume.isChecked() ? "wyłączone"
+                : bootAuto.isChecked() && Settings.canDrawOverlays(this)
+                    ? "próba automatycznego otwarcia po pierwszym odblokowaniu; powiadomienie awaryjne"
+                    : "dotknij powiadomienia, aby wznowić")
+                + "\nStop anuluje automatyczne wznowienie. Tryb testowy nie wznawia się po restarcie.");
         String service = Settings.Secure.getString(getContentResolver(), "voice_interaction_service");
         status.setText((listening ? WakeService.phase : "ZATRZYMANY") + "\n"
                 + prefs.getString("last_status", "Gotowy") + "\nWykrycia w sesji: " + prefs.getInt("session_hits", 0)
                 + "\nWznowienia mikrofonu w sesji: " + prefs.getInt("session_resumes", 0)
                 + "\nWykrycia lacznie: " + prefs.getInt("hits", 0)
                 + "\nDomyslny asystent: " + service);
+        SessionMetrics m = WakeService.metrics;
+        SessionMetrics.Snapshot s = m != null
+                ? m.snapshot(android.os.SystemClock.elapsedRealtime(), android.os.Process.getElapsedCpuTime())
+                : new SessionMetrics.Snapshot(prefs.getLong("last_elapsed_ms", 0),
+                        prefs.getLong("last_capture_ms", 0), prefs.getLong("last_cpu_ms", 0));
+        stats.setText("STATYSTYKI SESJI\nCzas usługi: " + duration(s.elapsedMs)
+                + "\nCzas nasłuchiwania: " + duration(s.captureMs)
+                + "\nCzas CPU procesu: " + duration(s.cpuMs)
+                + String.format(java.util.Locale.US, "\nŚrednie CPU: %.1f%% jednego rdzenia", s.cpuPercent())
+                + "\nTo czas CPU, nie pomiar poboru baterii.");
+    }
+    private static String duration(long ms) {
+        long seconds = Math.max(0, ms / 1000);
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d",
+                seconds / 3600, (seconds / 60) % 60, seconds % 60);
     }
     private void arm() {
         java.util.ArrayList<String> permissions = new java.util.ArrayList<>();
@@ -144,10 +208,11 @@ public final class MainActivity extends Activity {
         float t = (threshold.getProgress() + 5) / 100f;
         float score = 1f + boost.getProgress() / 10f;
         boolean onlyTest = test.isChecked();
-        prefs.edit().putInt("phrase", phrase).putFloat("threshold", t).putFloat("score", score).putBoolean("test", onlyTest).apply();
+        boolean energySaving = eco.isChecked();
+        prefs.edit().putInt("phrase", phrase).putFloat("threshold", t).putFloat("score", score).putBoolean("test", onlyTest).putBoolean("eco", energySaving).apply();
         try {
             startForegroundService(new Intent(this, WakeService.class).setAction(WakeService.START)
-                    .putExtra("phrase", phrase).putExtra("threshold", t).putExtra("score", score).putExtra("test", onlyTest));
+                    .putExtra("phrase", phrase).putExtra("threshold", t).putExtra("score", score).putExtra("test", onlyTest).putExtra("eco", energySaving));
         } catch (RuntimeException error) {
             prefs.edit().putString("last_status", "START_ERROR: " + error).apply();
         }
