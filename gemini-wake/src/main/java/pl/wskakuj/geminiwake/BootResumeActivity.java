@@ -44,7 +44,7 @@ public final class BootResumeActivity extends Activity {
                     .putBoolean("armed", false).apply();
             BootReceiver.cancelNotice(this);
             if (requested) {
-                try { startService(new Intent(this, WakeService.class).setAction(WakeService.STOP)); }
+                try { startService(WakeService.internal(this, WakeService.STOP)); }
                 catch (RuntimeException ignored) {}
             }
             finish();
@@ -96,7 +96,7 @@ public final class BootResumeActivity extends Activity {
         SharedPreferences p = getSharedPreferences(WakeService.PREFS, MODE_PRIVATE);
         if (AssistantRepair.enabled(this)) AssistantRepair.restoreIfMissing(this, "boot_visible");
         try {
-            startForegroundService(new Intent(this, WakeService.class).setAction(WakeService.START)
+            startForegroundService(WakeService.internal(this, WakeService.START)
                     .putExtra("phrase", p.getInt("phrase", 0))
                     .putExtra("threshold", p.getFloat("threshold", 0.05f))
                     .putExtra("score", p.getFloat("score", 3.5f))

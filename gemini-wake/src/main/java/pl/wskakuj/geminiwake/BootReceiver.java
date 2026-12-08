@@ -26,6 +26,10 @@ public final class BootReceiver extends BroadcastReceiver {
         return ResumePolicy.shouldResume(p.getBoolean("boot_resume", false),
                 p.getBoolean("armed", false), p.getBoolean("test", false));
     }
+    static boolean shellEligible(Context context) {
+        SharedPreferences p=context.getSharedPreferences(WakeService.PREFS,Context.MODE_PRIVATE);
+        return ResumePolicy.shouldShellResume(eligible(context),p.getBoolean("boot_shell",false),ColorGoogleRepair.enabled(context));
+    }
     static void cancelNotice(Context context) {
         context.getSystemService(NotificationManager.class).cancel(NOTICE);
     }
@@ -57,13 +61,13 @@ public final class BootReceiver extends BroadcastReceiver {
             PendingIntent open = PendingIntent.getActivity(context, 18, resumeIntent(context),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             PendingIntent start = PendingIntent.getForegroundService(context, 19,
-                    new Intent(context, WakeService.class).setAction(WakeService.BOOT_START),
+                    WakeService.internal(context, WakeService.BOOT_START),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             Notification.Action resume = new Notification.Action.Builder(
                     android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_btn_speak_now),
                     "Wznów bez okna", start).setAuthenticationRequired(true).build();
             nm.notify(NOTICE, new Notification.Builder(context, CHANNEL)
-                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setSmallIcon(R.drawable.ic_wake_notification)
                     .setContentTitle("Wznów GeminiWake")
                     .setContentText("Użyj przycisku Wznów bez okna.")
                     .setContentIntent(open)
@@ -73,7 +77,7 @@ public final class BootReceiver extends BroadcastReceiver {
         }
         SharedPreferences p = context.getSharedPreferences(WakeService.PREFS, Context.MODE_PRIVATE);
         UserManager user = context.getSystemService(UserManager.class);
-        if (ResumePolicy.shouldAutoOpen(eligible(context), p.getBoolean("boot_auto", false),
+        if (!shellEligible(context) && ResumePolicy.shouldAutoOpen(eligible(context), p.getBoolean("boot_auto", false),
                 Settings.canDrawOverlays(context), user != null && user.isUserUnlocked())) {
             try {
                 context.startActivity(resumeIntent(context));

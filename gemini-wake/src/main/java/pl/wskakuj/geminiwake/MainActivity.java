@@ -26,7 +26,7 @@ public final class MainActivity extends Activity {
     private RadioGroup phrases;
     private RadioButton google, gemini;
     private SeekBar threshold, boost;
-    private CheckBox test, eco, bootResume, bootAuto, repairGoogle, autoUpdates;
+    private CheckBox test, eco, bootResume, bootAuto, bootShell, repairGoogle, autoUpdates;
     private TextView updateInfo;
     private android.widget.ProgressBar updateProgress;
     private Button toggle, manual, pairButton;
@@ -133,6 +133,9 @@ public final class MainActivity extends Activity {
         bootAuto.setText("Automatyczne wznowienie po odblokowaniu (mały panel)");
         bootAuto.setChecked(prefs.getBoolean("boot_auto", false));
         layout.addView(bootAuto);
+        bootShell=new CheckBox(this);bootShell.setText("Wznawiaj bez okna przez lokalne ADB (eksperymentalne)");
+        bootShell.setChecked(prefs.getBoolean("boot_shell",false));layout.addView(bootShell);
+        bootShell.setOnCheckedChangeListener((v,enabled)->{if(enabled&&!ColorGoogleRepair.enabled(this)){v.setChecked(false);toast("Najpierw włącz przywracanie ColorGoogle.");return;} prefs.edit().putBoolean("boot_shell",enabled).apply();render();});
         Button overlay = new Button(this);
         overlay.setText("Ustaw uprawnienie do wyświetlania nad innymi aplikacjami");
         overlay.setOnClickListener(v -> {
@@ -271,9 +274,12 @@ public final class MainActivity extends Activity {
         manual.setEnabled(!listening);
         google.setEnabled(!listening); gemini.setEnabled(!listening); threshold.setEnabled(!listening);
         test.setEnabled(!listening); boost.setEnabled(!listening); eco.setEnabled(!listening);
-        bootAuto.setEnabled(bootResume.isChecked());
+        bootShell.setEnabled(bootResume.isChecked() && ColorGoogleRepair.enabled(this));
+        bootAuto.setEnabled(bootResume.isChecked() && !bootShell.isChecked());
         bootInfo.setText("Po restarcie: " + (!bootResume.isChecked() ? "wyłączone"
-                : bootAuto.isChecked() && Settings.canDrawOverlays(this)
+                : BootReceiver.shellEligible(this) || (bootShell.isChecked() && ColorGoogleRepair.enabled(this))
+                    ? "próba bez okna przez lokalne ADB; powiadomienie awaryjne"
+                    : bootAuto.isChecked() && Settings.canDrawOverlays(this)
                     ? "mały panel po pierwszym odblokowaniu; powiadomienie awaryjne"
                     : "przycisk Wznów bez okna w powiadomieniu")
                 + "\nStop anuluje automatyczne wznowienie. Tryb testowy nie wznawia się po restarcie.");
@@ -287,6 +293,7 @@ public final class MainActivity extends Activity {
         status.setText(!listening ? "Nasłuchiwanie wyłączone" : ("LISTENING".equals(WakeService.phase)?"Nasłuchuję":("LOADING".equals(WakeService.phase)?"Uruchamianie…":"Oczekiwanie na mikrofon"))+"\n"+phrase);
         if(colorGoogleInfo!=null)colorGoogleInfo.setText((ColorGoogleRepair.paired(this)?"Sparowano lokalne ADB":"Nie sparowano lokalnego ADB")
                 +"\n"+prefs.getString("color_google_status","Nie konfigurowano")
+                +"\n"+prefs.getString("boot_shell_status","Wznowienie bez okna: nie testowano")
                 +"\nADB Wi-Fi jest włączane tylko na czas próby. W przypadku awarii sprawdź je w ustawieniach.");
         if (updateInfo != null) {
             updateInfo.setText((getPackageManager().canRequestPackageInstalls()
@@ -320,7 +327,7 @@ public final class MainActivity extends Activity {
     private void toast(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
     private void disarm(){
         prefs.edit().putBoolean("armed",false).apply(); BootReceiver.cancelNotice(this);
-        try{startService(new Intent(this,WakeService.class).setAction(WakeService.STOP));}catch(RuntimeException ignored){}
+        try{startService(WakeService.internal(this,WakeService.STOP));}catch(RuntimeException ignored){}
     }
     private void pairDialog(){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
@@ -356,7 +363,7 @@ public final class MainActivity extends Activity {
         boolean energySaving = eco.isChecked();
         prefs.edit().putInt("phrase", phrase).putFloat("threshold", t).putFloat("score", score).putBoolean("test", onlyTest).putBoolean("eco", energySaving).apply();
         try {
-            startForegroundService(new Intent(this, WakeService.class).setAction(WakeService.START)
+            startForegroundService(WakeService.internal(this,WakeService.START)
                     .putExtra("phrase", phrase).putExtra("threshold", t).putExtra("score", score).putExtra("test", onlyTest).putExtra("eco", energySaving));
         } catch (RuntimeException error) {
             prefs.edit().putString("last_status", "START_ERROR: " + error).apply();

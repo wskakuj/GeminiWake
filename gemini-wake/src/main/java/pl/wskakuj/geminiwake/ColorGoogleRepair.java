@@ -138,6 +138,30 @@ final class ColorGoogleRepair {
         } catch(Exception e) { status(c,"Nie udało się sparować ("+e.getClass().getSimpleName()+")"); }
         finally { BUSY.set(false); }
     }
+    private static void bootStatus(Context c,String text){prefs(c).edit().putString("boot_shell_status",text).apply();Log.i(WakeService.TAG,"BOOT_SHELL "+text);}
+    private static String shellCommand(Manager m,String command,String marker) throws Exception {
+        try(AdbStream stream=m.openStream("shell:"+command);InputStream in=stream.openInputStream()){
+            ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[512];
+            while(out.size()<8192){int n=in.read(buffer);if(n<0)break;out.write(buffer,0,n);String s=out.toString("UTF-8");if(s.contains(marker))return s;}
+            return out.toString("UTF-8");
+        }
+    }
+    private static void resumeWake(Context c,Manager m,ExecutorService shell) throws Exception {
+        if(!BootReceiver.shellEligible(c)||WakeService.active)return;
+        android.app.KeyguardManager kg=c.getSystemService(android.app.KeyguardManager.class);
+        if(kg==null||kg.isKeyguardLocked()){bootStatus(c,"Wznowienie wymaga odblokowania");return;}
+        Future<String> result=shell.submit(()->shellCommand(m,
+                "am start-foreground-service --user 0 -n pl.wskakuj.geminiwake/.WakeService -a pl.wskakuj.geminiwake.BOOT_SHELL; echo GEMINIWAKE_BOOT_DONE",
+                "GEMINIWAKE_BOOT_DONE"));
+        try {
+            String output=result.get(8,TimeUnit.SECONDS);
+            if(output.contains("Error")||output.contains("Exception")||!output.contains("GEMINIWAKE_BOOT_DONE")){bootStatus(c,"System nie pozwolił na start; użyj powiadomienia");return;}
+            long deadline=android.os.SystemClock.elapsedRealtime()+5000;
+            while(!WakeService.active&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(200);
+            bootStatus(c,WakeService.active?"Usługa uruchomiona bez okna; sprawdź mikrofon":"Brak potwierdzenia startu; użyj powiadomienia");
+        } catch(Exception e){bootStatus(c,"Nie uruchomiono usługi bez okna");}
+        finally{result.cancel(true);}
+    }
     /** Discovery accepts only the local interface, then the TCP connection uses loopback. */
     private static int port(Context c) throws Exception {
         CountDownLatch latch=new CountDownLatch(1); AtomicInteger p=new AtomicInteger(-1);
@@ -168,7 +192,7 @@ final class ColorGoogleRepair {
                 prefs(c).edit().putBoolean("color_google_owns_wifi",true).commit();
                 setWifi(c,true);
             }
-            watchdog.schedule(()->cleanup(c),40,TimeUnit.SECONDS);
+            watchdog.schedule(()->cleanup(c),55,TimeUnit.SECONDS);
             status(c,"Przywracanie ColorGoogle...");
             try(Manager m=new Manager(c)){
                 int port=port(c);
@@ -190,6 +214,7 @@ final class ColorGoogleRepair {
                 if(!ColorGooglePolicy.success(out))
                     throw new IOException("Agent nieaktywny");
                 status(c,"ColorGoogle aktywny");
+                if(BootReceiver.shellEligible(c))resumeWake(c,m,shell);
             }
         } catch(Exception e){status(c,"Nie przywrócono ColorGoogle ("+e.getClass().getSimpleName()+")"); if(enabled(c))warn(c); }
         finally{shell.shutdownNow();watchdog.shutdownNow();cleanup(c);BUSY.set(false);}

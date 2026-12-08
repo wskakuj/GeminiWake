@@ -29,6 +29,9 @@ public final class WakeService extends Service {
     static final String START = "pl.wskakuj.geminiwake.START";
     static final String STOP = "pl.wskakuj.geminiwake.STOP";
     static final String BOOT_START = "pl.wskakuj.geminiwake.BOOT_START";
+    static final String BOOT_SHELL = "pl.wskakuj.geminiwake.BOOT_SHELL";
+    private static final String TOKEN = "wake_internal_token";
+    private boolean shellResume;
     static final String PREFS = "wake";
     static final String CHANNEL = "wake_listening";
     private static final int NOTICE = 17;
@@ -49,8 +52,23 @@ public final class WakeService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
+    // The service must be addressable by the privileged ADB shell for the opted-in
+    // boot action. All existing app-only actions require a private per-install token.
+    private static synchronized String token(android.content.Context context) {
+        SharedPreferences prefs=context.getSharedPreferences(PREFS,MODE_PRIVATE);
+        String value=prefs.getString(TOKEN,null);
+        if(value==null){value=java.util.UUID.randomUUID().toString();prefs.edit().putString(TOKEN,value).commit();}
+        return value;
+    }
+    static Intent internal(android.content.Context context,String action){
+        return new Intent(context,WakeService.class).setAction(action).putExtra(TOKEN,token(context));
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();
+        if (!BOOT_SHELL.equals(action) && (intent==null || !token(this).equals(intent.getStringExtra(TOKEN)))) {
+            Log.w(TAG,"REJECTED_UNAUTHORIZED_ACTION"); if(worker==null)stopSelf(); return START_NOT_STICKY;
+        }
         if (STOP.equals(action)) {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("armed", false).apply();
             BootReceiver.cancelNotice(this);
@@ -59,7 +77,8 @@ public final class WakeService extends Service {
             else worker.interrupt();
             return START_NOT_STICKY;
         }
-        if (BOOT_START.equals(action)) {
+        if (BOOT_START.equals(action) || BOOT_SHELL.equals(action)) {
+            if (BOOT_SHELL.equals(action) && !BootReceiver.shellEligible(this)) { Log.i(TAG,"BOOT_SHELL_SKIPPED"); if(worker==null)stopSelf(); return START_NOT_STICKY; }
             if (worker != null) return START_NOT_STICKY;
             if (!BootReceiver.eligible(this)) { stopSelf(); return START_NOT_STICKY; }
             android.app.KeyguardManager keyguard = getSystemService(android.app.KeyguardManager.class);
@@ -69,7 +88,9 @@ public final class WakeService extends Service {
                 return START_NOT_STICKY;
             }
             SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
-            intent = new Intent(this, WakeService.class).setAction(START)
+            shellResume=BOOT_SHELL.equals(action);
+            if(shellResume)Log.i(TAG,"BOOT_SHELL_REQUEST");
+            intent = internal(this, START)
                     .putExtra("phrase", p.getInt("phrase", 0))
                     .putExtra("threshold", p.getFloat("threshold", 0.05f))
                     .putExtra("score", p.getFloat("score", 3.5f))
@@ -112,7 +133,7 @@ public final class WakeService extends Service {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putInt("session_hits", 0).putInt("session_resumes", 0)
                 .putBoolean("armed", !test).apply();
-        BootReceiver.cancelNotice(this);
+        if(!shellResume)BootReceiver.cancelNotice(this);
         SessionMetrics session = new SessionMetrics(SystemClock.elapsedRealtime(),
                 android.os.Process.getElapsedCpuTime());
         metrics = session;
@@ -126,10 +147,10 @@ public final class WakeService extends Service {
     private Notification notification(String title, String message) {
         PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        PendingIntent stop = PendingIntent.getService(this, 2, new Intent(this, WakeService.class).setAction(STOP),
+        PendingIntent stop = PendingIntent.getService(this, 2, internal(this, STOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setSmallIcon(R.drawable.ic_wake_notification)
                 .setContentTitle("GeminiWake - " + title)
                 .setContentText(message)
                 .setContentIntent(open)
@@ -151,7 +172,7 @@ public final class WakeService extends Service {
         phase = state;
         setStatus(state + " " + message);
         String title = "Pauza mikrofonu";
-        if ("LISTENING".equals(state)) title = "mikrofon aktywny";
+        if ("LISTENING".equals(state)) { title = "mikrofon aktywny"; if(shellResume)BootReceiver.cancelNotice(this); }
         else if ("LOADING".equals(state)) title = "ladowanie modelu";
         getSystemService(NotificationManager.class).notify(NOTICE, notification(title, message));
     }
@@ -396,7 +417,7 @@ public final class WakeService extends Service {
             Log.i(TAG, "SESSION_STATS elapsedMs=" + summary.elapsedMs
                     + " captureMs=" + summary.captureMs + " cpuMs=" + summary.cpuMs
                     + " eco=" + eco);
-            if (!cancelled && !"Zatrzymano".equals(finish))
+            if (!cancelled && !shellResume && !"Zatrzymano".equals(finish))
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("armed", false).apply();
             String last = finish;
             main.post(() -> {
