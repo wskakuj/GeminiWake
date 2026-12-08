@@ -32,6 +32,9 @@ public final class WakeService extends Service {
     static final String BOOT_SHELL = "pl.wskakuj.geminiwake.BOOT_SHELL";
     private static final String TOKEN = "wake_internal_token";
     private boolean shellResume;
+    private DriverMonitor driver;
+    private long driveEpoch = -1;
+    private boolean allowed() { return !cancelled && (driver == null || driver.matches(driveEpoch)); }
     static final String PREFS = "wake";
     static final String CHANNEL = "wake_listening";
     private static final int NOTICE = 17;
@@ -119,7 +122,11 @@ public final class WakeService extends Service {
             PowerManager pm = getSystemService(PowerManager.class);
             lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GeminiWake:Listening");
             lock.setReferenceCounted(false);
-            renewLock();
+            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            if (p.getBoolean("driver_mode", false)) {
+                driver = new DriverMonitor(this, p.getString("driver_address", ""));
+                driver.start();
+            } else renewLock();
         } catch (RuntimeException error) {
             setStatus("START_ERROR: " + error.getClass().getSimpleName());
             Log.e(TAG, "START_ERROR", error);
@@ -174,6 +181,7 @@ public final class WakeService extends Service {
         String title = "Pauza mikrofonu";
         if ("LISTENING".equals(state)) { title = "mikrofon aktywny"; if(shellResume)BootReceiver.cancelNotice(this); }
         else if ("LOADING".equals(state)) title = "ladowanie modelu";
+        else if ("WAITING_CAR".equals(state)) { title = "Czeka na samochód"; BootReceiver.cancelNotice(this); }
         getSystemService(NotificationManager.class).notify(NOTICE, notification(title, message));
     }
 
@@ -218,7 +226,7 @@ public final class WakeService extends Service {
         QuietGate gate = new QuietGate(SystemClock.elapsedRealtime(),
                 afterAssistant ? 8000L : 0L, afterAssistant ? 4000L : 2000L);
         String lastReason = null;
-        while (!cancelled) {
+        while (allowed()) {
             renewLock();
             String reason = busyReason(audio, -1, afterAssistant);
             if (reason != null && !reason.equals(lastReason)) Log.i(TAG, "AUDIO_BUSY " + reason);
@@ -268,7 +276,7 @@ public final class WakeService extends Service {
         SpeechGate gate = eco ? new SpeechGate(FRAME) : null;
         try {
             engine.newStream(phrase);
-            if (cancelled) return null;
+            if (!allowed()) return null;
             record = newRecord();
             int ownSession = record.getAudioSessionId();
             // Count a resume only once the recording configuration and input are live.
@@ -286,7 +294,7 @@ public final class WakeService extends Service {
             long lastTestHit = -1500L;
             boolean ready = false;
             long start = SystemClock.elapsedRealtime();
-            while (!cancelled) {
+            while (allowed()) {
                 long now = SystemClock.elapsedRealtime();
                 if (now >= nextCheck) {
                     if (!eco || !ready) renewLock();
@@ -304,7 +312,7 @@ public final class WakeService extends Service {
                 // A nonblocking read keeps Stop responsive even if the driver stalls.
                 int read = record.read(pcm, pos, FRAME - pos, AudioRecord.READ_NON_BLOCKING);
                 if (read < 0) throw new IllegalStateException("Audio read: " + read);
-                if (cancelled) return null;
+                if (!allowed()) return null;
                 if (read == 0) {
                     if (!ready && now - start > 5000L)
                         throw new IllegalStateException("No microphone samples");
@@ -338,7 +346,7 @@ public final class WakeService extends Service {
                 }
                 String hit = gate == null ? sink.feed(pcm) : gate.accept(pcm, sink);
                 if (hit == null) continue;
-                if (cancelled) return null;
+                if (!allowed()) return null;
                 if (!test) return hit;
                 long detectedAt = SystemClock.elapsedRealtime();
                 if (detectedAt - lastTestHit >= 1500) {
@@ -362,55 +370,74 @@ public final class WakeService extends Service {
         AudioManager audio = getSystemService(AudioManager.class);
         String finish = "Zatrzymano";
         boolean resume = false;
-        try (WakeEngine engine = new WakeEngine()) {
-            if (!test && AssistantRepair.enabled(this))
-                AssistantRepair.restoreIfMissing(this, "session_start");
-            engine.open(getAssets(), phrase, threshold, score);
+        try {
             while (!cancelled) {
-                String reason = busyReason(audio, -1, false);
-                if (reason != null) {
-                    setPhase("PAUSED_AUDIO", reason);
-                    waitForQuiet(audio, false, eco);
+                if (driver != null) {
+                    releaseHeldLock();
+                    setPhase("WAITING_CAR", "Mikrofon wyłączony • " + getSharedPreferences(PREFS, MODE_PRIVATE).getString("driver_name", "samochód"));
+                    driveEpoch = driver.awaitConnected();
+                    if (!allowed()) continue;
+                    Log.i(TAG, "DRIVER_CONNECTED");
+                    renewLock();
+                    setPhase("LOADING", "Połączono z samochodem");
                 }
-                if (cancelled) break;
-                String hit = capture(engine, audio, phrase, threshold, score, test, resume, eco, session);
-                resume = true;
-                if (cancelled) break;
-                if (hit == null) {
-                    waitForQuiet(audio, false, eco);
-                    continue;
+                try (WakeEngine engine = new WakeEngine()) {
+                    if (!test && AssistantRepair.enabled(this))
+                        AssistantRepair.restoreIfMissing(this, "session_start");
+                    if (allowed()) engine.open(getAssets(), phrase, threshold, score);
+                    while (allowed()) {
+                        String reason = busyReason(audio, -1, false);
+                        if (reason != null) {
+                            setPhase("PAUSED_AUDIO", reason);
+                            waitForQuiet(audio, false, eco);
+                        }
+                        if (!allowed()) break;
+                        String hit = capture(engine, audio, phrase, threshold, score, test, resume, eco, session);
+                        resume = true;
+                        if (!allowed()) break;
+                        if (hit == null) {
+                            waitForQuiet(audio, false, eco);
+                            continue;
+                        }
+                        countHit();
+                        setPhase("ASSISTANT_PENDING", "KWS_HIT " + hit + " | mikrofon zwolniony");
+                        Thread.sleep(300);
+                        if (!allowed()) break;
+                        reason = busyReason(audio, -1, false);
+                        if (reason != null) {
+                            setPhase("PAUSED_AUDIO", "Nie otwarto asystenta: " + reason);
+                            waitForQuiet(audio, false, eco);
+                            continue;
+                        }
+                        boolean serviceWasMissing = AssistantPolicy.missing(AssistantRepair.current(this));
+                        if (!AssistantRepair.restoreIfMissing(this, "wake_hit")) {
+                            setPhase("WAITING_ASSISTANT", "Brak usługi głosowej. Sprawdź ustawienia GeminiWake.");
+                            waitForQuiet(audio, true, eco);
+                            continue;
+                        }
+                        // Allow Android time to bind a newly configured service.
+                        if (serviceWasMissing) Thread.sleep(2000L);
+                        if (!allowed()) break;
+                        if (serviceWasMissing && busyReason(audio, -1, false) != null) {
+                            setPhase("PAUSED_AUDIO", "Audio zajęte przed wywołaniem asystenta");
+                            waitForQuiet(audio, false, eco);
+                            continue;
+                        }
+                        CtsProtocol.Result result = CtsProtocol.requestAssistantSession();
+                        Log.i(TAG, "ASSISTANT_REQUEST accepted=" + result.success + " | " + result.detail);
+                        setPhase("WAITING_ASSISTANT", result.success
+                                ? "Gemini - oczekiwanie na zwolnienie audio"
+                                : "Wywolanie nieudane; wznowienie po przerwie: " + result.detail);
+                        waitForQuiet(audio, true, eco);
+                        if (allowed()) setStatus("RESUME_REQUEST");
+                    }
+                } catch (RuntimeException error) {
+                    if (driver == null || allowed()) throw error;
+                    Log.i(TAG, "DRIVER_CAPTURE_ENDED", error);
                 }
-                countHit();
-                setPhase("ASSISTANT_PENDING", "KWS_HIT " + hit + " | mikrofon zwolniony");
-                Thread.sleep(300);
-                if (cancelled) break;
-                reason = busyReason(audio, -1, false);
-                if (reason != null) {
-                    setPhase("PAUSED_AUDIO", "Nie otwarto asystenta: " + reason);
-                    waitForQuiet(audio, false, eco);
-                    continue;
-                }
-                boolean serviceWasMissing = AssistantPolicy.missing(AssistantRepair.current(this));
-                if (!AssistantRepair.restoreIfMissing(this, "wake_hit")) {
-                    setPhase("WAITING_ASSISTANT", "Brak usługi głosowej. Sprawdź ustawienia GeminiWake.");
-                    waitForQuiet(audio, true, eco);
-                    continue;
-                }
-                // Allow Android time to bind a newly configured service.
-                if (serviceWasMissing) Thread.sleep(2000L);
-                if (cancelled) break;
-                if (serviceWasMissing && busyReason(audio, -1, false) != null) {
-                    setPhase("PAUSED_AUDIO", "Audio zajęte przed wywołaniem asystenta");
-                    waitForQuiet(audio, false, eco);
-                    continue;
-                }
-                CtsProtocol.Result result = CtsProtocol.requestAssistantSession();
-                Log.i(TAG, "ASSISTANT_REQUEST accepted=" + result.success + " | " + result.detail);
-                setPhase("WAITING_ASSISTANT", result.success
-                        ? "Gemini - oczekiwanie na zwolnienie audio"
-                        : "Wywolanie nieudane; wznowienie po przerwie: " + result.detail);
-                waitForQuiet(audio, true, eco);
-                if (!cancelled) setStatus("RESUME_REQUEST");
+                if (driver == null) break;
+                releaseHeldLock();
+                if (!cancelled) Log.i(TAG, "DRIVER_DISCONNECTED");
             }
         } catch (InterruptedException stopped) {
             if (!cancelled) {
@@ -447,7 +474,7 @@ public final class WakeService extends Service {
     }
 
     private synchronized void renewLock() {
-        if (cancelled || destroyed || lock == null) return;
+        if (!allowed() || destroyed || lock == null) return;
         long now = SystemClock.elapsedRealtime();
         if (!lock.isHeld() || now >= nextRenew) {
             lock.acquire(LOCK_MS);
@@ -478,6 +505,7 @@ public final class WakeService extends Service {
         active = false;
         phase = "STOPPED";
         releaseLock();
+        if (driver != null) { driver.close(); }
         super.onDestroy();
     }
 }

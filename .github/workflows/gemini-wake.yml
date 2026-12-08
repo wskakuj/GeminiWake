@@ -31,6 +31,8 @@ jobs:
           java -cp /tmp/gemini-gate-tests pl.wskakuj.geminiwake.QuietGateTest
           javac -d /tmp/gemini-speech-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/SpeechGate.java gemini-wake/tests/SpeechGateTest.java
           java -cp /tmp/gemini-speech-tests pl.wskakuj.geminiwake.SpeechGateTest
+          javac -d /tmp/gemini-driver-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/DriverState.java gemini-wake/tests/DriverStateTest.java
+          java -cp /tmp/gemini-driver-tests pl.wskakuj.geminiwake.DriverStateTest
       - name: Test session counters and opt-in boot policy
         run: |
           mkdir -p /tmp/gemini-metrics-tests

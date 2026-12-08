@@ -1,4 +1,7 @@
-# GeminiWake 0.3.5 (personal test build)
+# GeminiWake 0.3.6 (personal test build)
+
+## 0.3.6: optional driver mode
+Select a paired Bluetooth hands-free device (HFP) in settings, grant Nearby devices access, and arm using the main toggle. The microphone foreground service waits for the selected HFP connection without opening the microphone, loading the model or holding a listening wake lock. It reacts to profile events, not scanning/polling while idle. Disconnect releases capture and model; reconnect starts a new capture. Stop disables the mode until explicitly armed again. Existing opt-in boot resume applies; the system may kill the service, in which case arm again. ColorGoogle stays independent. Actual device behavior needs testing.
 
 ## 0.3.5: experimental ECO
 Existing ECO checkbox (off by default) enables a conservative PCM energy gate with 960 ms RAM-only pre-roll and two-second tail, less frequent audio polling, and release of the explicit wake lock while live capture is confirmed. The microphone remains open; system AudioIn may still hold a wake lock. Quiet speech may be missed; disable ECO for the original continuous decoder. ColorGoogle, sensitivity and boot resume are unchanged. Compare standby tests before claiming savings. Logcat ECO_STATS reports received and decoded frame counts when capture ends.

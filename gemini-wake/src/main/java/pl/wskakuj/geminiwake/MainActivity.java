@@ -27,6 +27,8 @@ public final class MainActivity extends Activity {
     private RadioButton google, gemini;
     private SeekBar threshold, boost;
     private CheckBox test, eco, bootResume, bootAuto, bootShell, repairGoogle, autoUpdates;
+    private CheckBox driverMode;
+    private Button driverDevice;
     private TextView updateInfo;
     private android.widget.ProgressBar updateProgress;
     private Button toggle, manual, pairButton;
@@ -125,6 +127,18 @@ public final class MainActivity extends Activity {
         TextView ecoDesc = new TextView(this);
         ecoDesc.setText("Eksperymentalnie: mniej pracy modelu przy ciszy, rzadsze odpytywanie i mniej blokad uśpienia. Mikrofon pozostaje aktywny. W razie pomijania frazy wyłącz ECO.");
         layout.addView(ecoDesc);
+        driverMode = new CheckBox(this);
+        driverMode.setText("Tryb kierowcy – tylko w samochodzie");
+        driverMode.setChecked(prefs.getBoolean("driver_mode", false));
+        layout.addView(driverMode);
+        driverDevice = new Button(this);
+        driverDevice.setAllCaps(false);
+        driverDevice.setText(prefs.getString("driver_name", "Wybierz sparowane urządzenie Bluetooth"));
+        driverDevice.setOnClickListener(v -> chooseCar());
+        layout.addView(driverDevice);
+        TextView driverHelp = new TextView(this);
+        driverHelp.setText("Nasłuchiwanie tylko po połączeniu zestawu głośnomówiącego (HFP). Poza autem mikrofon jest wyłączony. Uzbrój aplikację głównym przyciskiem.");
+        layout.addView(driverHelp);
         bootResume = new CheckBox(this);
         bootResume.setText("Wznów po restarcie, jeśli nasłuchiwanie było włączone");
         bootResume.setChecked(prefs.getBoolean("boot_resume", false));
@@ -274,6 +288,7 @@ public final class MainActivity extends Activity {
         manual.setEnabled(!listening);
         google.setEnabled(!listening); gemini.setEnabled(!listening); threshold.setEnabled(!listening);
         test.setEnabled(!listening); boost.setEnabled(!listening); eco.setEnabled(!listening);
+        driverMode.setEnabled(!listening); driverDevice.setEnabled(!listening && driverMode.isChecked());
         bootShell.setEnabled(bootResume.isChecked() && ColorGoogleRepair.enabled(this));
         bootAuto.setEnabled(bootResume.isChecked() && !bootShell.isChecked());
         bootInfo.setText("Po restarcie: " + (!bootResume.isChecked() ? "wyłączone"
@@ -290,7 +305,7 @@ public final class MainActivity extends Activity {
                 + (AssistantRepair.permitted(this) ? "nadane" : "brak")
                 + "\nNaprawa tylko pustego ustawienia, gdy Google jest domyślnym asystentem.");
         String phrase = prefs.getInt("phrase",0)==1?"Hey Gemini":"Hey Google";
-        status.setText(!listening ? "Nasłuchiwanie wyłączone" : ("LISTENING".equals(WakeService.phase)?"Nasłuchuję":("LOADING".equals(WakeService.phase)?"Uruchamianie…":"Oczekiwanie na mikrofon"))+"\n"+phrase);
+        status.setText(!listening ? "Nasłuchiwanie wyłączone" : "WAITING_CAR".equals(WakeService.phase) ? "Czeka na samochód\n"+prefs.getString("driver_name","")+"\nMikrofon wyłączony" : ("LISTENING".equals(WakeService.phase)?"Nasłuchuję":("LOADING".equals(WakeService.phase)?"Uruchamianie…":"Oczekiwanie na mikrofon"))+"\n"+phrase);
         if(colorGoogleInfo!=null)colorGoogleInfo.setText((ColorGoogleRepair.paired(this)?"Sparowano lokalne ADB":"Nie sparowano lokalnego ADB")
                 +"\n"+prefs.getString("color_google_status","Nie konfigurowano")
                 +"\n"+prefs.getString("boot_shell_status","Wznowienie bez okna: nie testowano")
@@ -345,6 +360,28 @@ public final class MainActivity extends Activity {
                     catch(NumberFormatException e){toast("Nieprawidłowy port");}
                 }).show();
     }
+    private void chooseCar() {
+        if (!DriverMonitor.permitted(this)) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 11);
+            return;
+        }
+        try {
+            android.bluetooth.BluetoothManager bm = getSystemService(android.bluetooth.BluetoothManager.class);
+            android.bluetooth.BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) { toast("Włącz Bluetooth i wybierz urządzenie ponownie"); return; }
+            java.util.ArrayList<android.bluetooth.BluetoothDevice> devices = new java.util.ArrayList<>(adapter.getBondedDevices());
+            if (devices.isEmpty()) { toast("Brak sparowanych urządzeń Bluetooth"); return; }
+            devices.sort(java.util.Comparator.comparing(d -> java.util.Objects.toString(d.getName(), d.getAddress()), String.CASE_INSENSITIVE_ORDER));
+            String[] labels = new String[devices.size()];
+            for (int i=0;i<devices.size();i++) labels[i] = java.util.Objects.toString(devices.get(i).getName(), devices.get(i).getAddress()) + " • " + devices.get(i).getAddress();
+            new android.app.AlertDialog.Builder(this).setTitle("Zestaw głośnomówiący").setItems(labels,(d,which)->{
+                android.bluetooth.BluetoothDevice device=devices.get(which);
+                String name=java.util.Objects.toString(device.getName(),device.getAddress());
+                prefs.edit().putString("driver_address",device.getAddress()).putString("driver_name",name).apply();
+                driverDevice.setText(name);
+            }).setNegativeButton("Anuluj",null).show();
+        } catch (RuntimeException e) { toast("Nie można odczytać listy Bluetooth"); }
+    }
     private void arm() {
         java.util.ArrayList<String> permissions = new java.util.ArrayList<>();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -352,10 +389,15 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED)
             permissions.add(Manifest.permission.POST_NOTIFICATIONS);
+        if (driverMode.isChecked() && !DriverMonitor.permitted(this)) permissions.add(Manifest.permission.BLUETOOTH_CONNECT);
         if (!permissions.isEmpty()) {
             requestPermissions(permissions.toArray(new String[0]), 10);
             return; // User presses Start explicitly after granting.
         }
+        if (driverMode.isChecked() && !android.bluetooth.BluetoothAdapter.checkBluetoothAddress(prefs.getString("driver_address", ""))) {
+            toast("Wybierz zestaw głośnomówiący w ustawieniach"); return;
+        }
+        prefs.edit().putBoolean("driver_mode",driverMode.isChecked()).apply();
         int phrase = phrases.getCheckedRadioButtonId() == gemini.getId() ? 1 : 0;
         float t = (threshold.getProgress() + 5) / 100f;
         float score = 1f + boost.getProgress() / 10f;
