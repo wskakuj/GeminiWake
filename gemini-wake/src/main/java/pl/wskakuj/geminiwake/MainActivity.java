@@ -22,11 +22,11 @@ import android.widget.TextView;
 
 public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private TextView status, sensitivity, boostLabel, bootInfo, stats;
+    private TextView status, sensitivity, boostLabel, bootInfo, stats, repairInfo;
     private RadioGroup phrases;
     private RadioButton google, gemini;
     private SeekBar threshold, boost;
-    private CheckBox test, eco, bootResume, bootAuto;
+    private CheckBox test, eco, bootResume, bootAuto, repairGoogle;
     private Button start, stop, manual;
     private SharedPreferences prefs;
     private final Runnable refresh = new Runnable() {
@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
         layout.setPadding(p, p, p, p);
         TextView title = new TextView(this);
         title.setTextSize(28);
-        title.setText("GeminiWake 0.3.0");
+        title.setText("GeminiWake 0.3.1");
         layout.addView(title);
         TextView desc = new TextView(this);
         desc.setText("Lokalne wykrywanie frazy. Mikrofon jest aktywny tylko po Start; brak zapisu audio i wysylania do sieci. Nasluchuje do Stop. Po wywolaniu Gemini wznawia nasluchiwanie, gdy audio jest wolne. Tryb testowy nie otwiera Gemini. Stale nasluchiwanie moze zwiekszyc zuzycie baterii.");
@@ -94,7 +94,7 @@ public final class MainActivity extends Activity {
         bootResume.setChecked(prefs.getBoolean("boot_resume", false));
         layout.addView(bootResume);
         bootAuto = new CheckBox(this);
-        bootAuto.setText("Automatycznie otwórz widoczne okno po odblokowaniu (opcjonalne)");
+        bootAuto.setText("Automatyczne wznowienie po odblokowaniu (mały panel)");
         bootAuto.setChecked(prefs.getBoolean("boot_auto", false));
         layout.addView(bootAuto);
         Button overlay = new Button(this);
@@ -120,6 +120,27 @@ public final class MainActivity extends Activity {
             prefs.edit().putBoolean("boot_auto", enabled).apply();
             render();
         });
+        repairGoogle = new CheckBox(this);
+        repairGoogle.setText("Napraw brakującą usługę Google po restarcie");
+        repairGoogle.setChecked(AssistantRepair.enabled(this));
+        layout.addView(repairGoogle);
+        repairInfo = new TextView(this);
+        layout.addView(repairInfo);
+        repairGoogle.setOnCheckedChangeListener((b, enabled) -> {
+            prefs.edit().putBoolean(AssistantRepair.PREF, enabled).apply();
+            if (enabled) AssistantRepair.restoreIfMissing(this, "opt_in");
+            render();
+        });
+        Button repairNow = new Button(this);
+        repairNow.setText("Sprawdź / przywróć usługę Google");
+        repairNow.setOnClickListener(v -> {
+            boolean configured = AssistantRepair.restoreIfMissing(this, "manual_repair");
+            android.widget.Toast.makeText(this, configured ? "Usługa głosowa skonfigurowana"
+                    : "Brak usługi lub warunków naprawy. Sprawdź uprawnienie ADB i domyślnego asystenta.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            render();
+        });
+        layout.addView(repairNow);
         start = new Button(this); start.setText("Start nasluchiwania");
         start.setOnClickListener(v -> arm());
         layout.addView(start);
@@ -134,6 +155,19 @@ public final class MainActivity extends Activity {
         layout.addView(stop);
         manual = new Button(this); manual.setText("Test otwarcia Gemini");
         manual.setOnClickListener(v -> {
+            boolean missing = AssistantPolicy.missing(AssistantRepair.current(this));
+            if (!AssistantRepair.restoreIfMissing(this, "manual_assistant")) {
+                android.widget.Toast.makeText(this, "Brak usługi głosowej. Sprawdź ustawienie naprawy.",
+                        android.widget.Toast.LENGTH_LONG).show();
+                render();
+                return;
+            }
+            if (missing) {
+                android.widget.Toast.makeText(this, "Przywrócono konfigurację. Ponów test za chwilę.",
+                        android.widget.Toast.LENGTH_LONG).show();
+                render();
+                return;
+            }
             CtsProtocol.Result result = CtsProtocol.requestAssistantSession();
             prefs.edit().putString("last_status", "Manual: " + result.detail).apply();
             android.util.Log.i(WakeService.TAG, "MANUAL accepted=" + result.success + " " + result.detail);
@@ -168,10 +202,15 @@ public final class MainActivity extends Activity {
         bootAuto.setEnabled(bootResume.isChecked());
         bootInfo.setText("Po restarcie: " + (!bootResume.isChecked() ? "wyłączone"
                 : bootAuto.isChecked() && Settings.canDrawOverlays(this)
-                    ? "próba automatycznego otwarcia po pierwszym odblokowaniu; powiadomienie awaryjne"
-                    : "dotknij powiadomienia, aby wznowić")
+                    ? "mały panel po pierwszym odblokowaniu; powiadomienie awaryjne"
+                    : "przycisk Wznów bez okna w powiadomieniu")
                 + "\nStop anuluje automatyczne wznowienie. Tryb testowy nie wznawia się po restarcie.");
-        String service = Settings.Secure.getString(getContentResolver(), "voice_interaction_service");
+        String service = AssistantRepair.current(this);
+        repairInfo.setText("Usługa głosowa: " + (AssistantPolicy.missing(service) ? "BRAK"
+                : AssistantPolicy.GOOGLE.equals(service) ? "Google skonfigurowany" : "Inna usługa (bez zmian)")
+                + "\nUprawnienie ADB WRITE_SECURE_SETTINGS: "
+                + (AssistantRepair.permitted(this) ? "nadane" : "brak")
+                + "\nNaprawa tylko pustego ustawienia, gdy Google jest domyślnym asystentem.");
         status.setText((listening ? WakeService.phase : "ZATRZYMANY") + "\n"
                 + prefs.getString("last_status", "Gotowy") + "\nWykrycia w sesji: " + prefs.getInt("session_hits", 0)
                 + "\nWznowienia mikrofonu w sesji: " + prefs.getInt("session_resumes", 0)
@@ -219,6 +258,10 @@ public final class MainActivity extends Activity {
         render();
     }
 
-    @Override protected void onResume() { super.onResume(); ui.post(refresh); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (AssistantRepair.enabled(this)) AssistantRepair.restoreIfMissing(this, "app_resume");
+        ui.post(refresh);
+    }
     @Override protected void onPause() { ui.removeCallbacks(refresh); super.onPause(); }
 }

@@ -6,6 +6,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Optional one-time user-authorized ADB grant. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+    <queries>
+        <package android:name="com.google.android.googlequicksearchbox"/>
+    </queries>
     <!-- Optional, explicit user grant for opening a visible activity after boot.
          Never used to draw an overlay or to start microphone capture from a receiver. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
@@ -20,6 +25,7 @@
         </activity>
         <activity android:name=".BootResumeActivity" android:exported="false"
             android:excludeFromRecents="true" android:launchMode="singleTop"
+            android:theme="@style/BootResumePanel"
             android:taskAffinity="pl.wskakuj.geminiwake.boot"/>
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>

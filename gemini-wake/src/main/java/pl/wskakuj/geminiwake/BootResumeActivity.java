@@ -27,11 +27,13 @@ public final class BootResumeActivity extends Activity {
         if (!BootReceiver.eligible(this)) { finish(); return; }
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        int p = (int) (24 * getResources().getDisplayMetrics().density);
+        setTitle("GeminiWake");
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        int p = (int) (16 * getResources().getDisplayMetrics().density);
         layout.setPadding(p, p, p, p);
         message = new TextView(this);
-        message.setTextSize(20);
-        message.setText("GeminiWake: wznowienie nasłuchiwania po restarcie.");
+        message.setTextSize(16);
+        message.setText("Wznawianie nasłuchiwania…");
         layout.addView(message);
         Button cancel = new Button(this);
         cancel.setText("Anuluj wznowienie");
@@ -56,6 +58,9 @@ public final class BootResumeActivity extends Activity {
         });
         layout.addView(retry);
         setContentView(layout);
+        getWindow().setLayout(android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+        getWindow().setGravity(android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
     }
     @Override protected void onResume() {
         super.onResume();
@@ -89,6 +94,7 @@ public final class BootResumeActivity extends Activity {
             return;
         }
         SharedPreferences p = getSharedPreferences(WakeService.PREFS, MODE_PRIVATE);
+        if (AssistantRepair.enabled(this)) AssistantRepair.restoreIfMissing(this, "boot_visible");
         try {
             startForegroundService(new Intent(this, WakeService.class).setAction(WakeService.START)
                     .putExtra("phrase", p.getInt("phrase", 0))

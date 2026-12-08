@@ -35,6 +35,8 @@ public final class BootReceiver extends BroadcastReceiver {
     }
     @Override public void onReceive(Context context, Intent intent) {
         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
+        // Repair can run without opening any window or starting a microphone service.
+        if (AssistantRepair.enabled(context)) AssistantRepair.restoreIfMissing(context, "boot_completed");
         if (!eligible(context)) {
             Log.i(WakeService.TAG, "BOOT_RESUME_SKIPPED");
             return;
@@ -46,11 +48,18 @@ public final class BootReceiver extends BroadcastReceiver {
                 == PackageManager.PERMISSION_GRANTED) {
             PendingIntent open = PendingIntent.getActivity(context, 18, resumeIntent(context),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent start = PendingIntent.getForegroundService(context, 19,
+                    new Intent(context, WakeService.class).setAction(WakeService.BOOT_START),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            Notification.Action resume = new Notification.Action.Builder(
+                    android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_btn_speak_now),
+                    "Wznów bez okna", start).setAuthenticationRequired(true).build();
             nm.notify(NOTICE, new Notification.Builder(context, CHANNEL)
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .setContentTitle("Wznów GeminiWake")
-                    .setContentText("Dotknij, aby ponownie rozpocząć nasłuchiwanie.")
+                    .setContentText("Użyj przycisku Wznów bez okna.")
                     .setContentIntent(open)
+                    .addAction(resume)
                     .setAutoCancel(false)
                     .build());
         }

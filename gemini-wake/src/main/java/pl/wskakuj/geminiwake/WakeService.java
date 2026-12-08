@@ -28,6 +28,7 @@ public final class WakeService extends Service {
     static final String TAG = "GeminiWake";
     static final String START = "pl.wskakuj.geminiwake.START";
     static final String STOP = "pl.wskakuj.geminiwake.STOP";
+    static final String BOOT_START = "pl.wskakuj.geminiwake.BOOT_START";
     static final String PREFS = "wake";
     static final String CHANNEL = "wake_listening";
     private static final int NOTICE = 17;
@@ -57,6 +58,24 @@ public final class WakeService extends Service {
             if (worker == null) stopSelf();
             else worker.interrupt();
             return START_NOT_STICKY;
+        }
+        if (BOOT_START.equals(action)) {
+            if (worker != null) return START_NOT_STICKY;
+            if (!BootReceiver.eligible(this)) { stopSelf(); return START_NOT_STICKY; }
+            android.app.KeyguardManager keyguard = getSystemService(android.app.KeyguardManager.class);
+            if (keyguard == null || keyguard.isKeyguardLocked()) {
+                Log.i(TAG, "BOOT_START_REQUIRES_UNLOCK");
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+            intent = new Intent(this, WakeService.class).setAction(START)
+                    .putExtra("phrase", p.getInt("phrase", 0))
+                    .putExtra("threshold", p.getFloat("threshold", 0.05f))
+                    .putExtra("score", p.getFloat("score", 3.5f))
+                    .putExtra("eco", p.getBoolean("eco", false))
+                    .putExtra("test", false);
+            action = START;
         }
         if (!START.equals(action)) {
             if (worker == null) stopSelf();
@@ -307,6 +326,8 @@ public final class WakeService extends Service {
         String finish = "Zatrzymano";
         boolean resume = false;
         try (WakeEngine engine = new WakeEngine()) {
+            if (!test && AssistantRepair.enabled(this))
+                AssistantRepair.restoreIfMissing(this, "session_start");
             engine.open(getAssets(), phrase, threshold, score);
             while (!cancelled) {
                 String reason = busyReason(audio, -1, false);
@@ -329,6 +350,20 @@ public final class WakeService extends Service {
                 reason = busyReason(audio, -1, false);
                 if (reason != null) {
                     setPhase("PAUSED_AUDIO", "Nie otwarto asystenta: " + reason);
+                    waitForQuiet(audio, false, eco);
+                    continue;
+                }
+                boolean serviceWasMissing = AssistantPolicy.missing(AssistantRepair.current(this));
+                if (!AssistantRepair.restoreIfMissing(this, "wake_hit")) {
+                    setPhase("WAITING_ASSISTANT", "Brak usługi głosowej. Sprawdź ustawienia GeminiWake.");
+                    waitForQuiet(audio, true, eco);
+                    continue;
+                }
+                // Allow Android time to bind a newly configured service.
+                if (serviceWasMissing) Thread.sleep(2000L);
+                if (cancelled) break;
+                if (serviceWasMissing && busyReason(audio, -1, false) != null) {
+                    setPhase("PAUSED_AUDIO", "Audio zajęte przed wywołaniem asystenta");
                     waitForQuiet(audio, false, eco);
                     continue;
                 }
