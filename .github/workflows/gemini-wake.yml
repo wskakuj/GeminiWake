@@ -1,9 +1,14 @@
-name: Build GeminiWake 0.3.1
+name: Build GeminiWake
 on:
   push:
     branches: [gemini-wake-v0.1.0]
     paths: ['gemini-wake/**', '.github/workflows/gemini-wake.yml']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a signed stable GitHub Release'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -34,19 +39,49 @@ jobs:
           mkdir -p /tmp/gemini-assistant-tests
           javac -d /tmp/gemini-assistant-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/AssistantPolicy.java gemini-wake/tests/AssistantPolicyTest.java
           java -cp /tmp/gemini-assistant-tests pl.wskakuj.geminiwake.AssistantPolicyTest
+      - name: Test release validation policy
+        run: |
+          mkdir -p /tmp/gemini-update-tests
+          javac -d /tmp/gemini-update-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/UpdatePolicy.java gemini-wake/tests/UpdatePolicyTest.java
+          java -cp /tmp/gemini-update-tests pl.wskakuj.geminiwake.UpdatePolicyTest
       - run: ./gradlew -p gemini-wake --no-daemon assembleDebug
       - name: Verify signature, assets, native libraries and collect APK
+        id: package
         shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.GEMINIWAKE_KEYSTORE_B64 }}
+          SIGNING_PASSWORD: ${{ secrets.GEMINIWAKE_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           mkdir -p dist
           apk="$(find gemini-wake/build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$apk"
-          cp "$apk" dist/GeminiWake-0.3.1.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose dist/GeminiWake-0.3.1.apk
+          version="$(sed -n 's/.*versionName = "\([0-9.]*\)".*/\1/p' gemini-wake/build.gradle.kts)"
+          code="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' gemini-wake/build.gradle.kts)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$code" =~ ^[0-9]+$ ]]
+          name="GeminiWake-$version.apk"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          signed=false
+          if [[ -n "$SIGNING_KEY" && -n "$SIGNING_PASSWORD" ]]; then
+            umask 077
+            keyfile="$(mktemp "$RUNNER_TEMP/geminiwake.XXXXXX.p12")"
+            trap 'rm -f "$keyfile"' EXIT
+            printf '%s' "$SIGNING_KEY" | base64 --decode > "$keyfile"
+            "$signer" sign --ks "$keyfile" --ks-key-alias geminiwake --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_PASSWORD --out "dist/$name" "$apk"
+            signed=true
+          else
+            cp "$apk" "dist/$name"
+            echo "No stable signing key configured. Test artifact only."
+          fi
+          "$signer" verify --verbose --print-certs "dist/$name"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+          export VERSION="$version" VERSION_CODE="$code" APK_NAME="$name"
           python3 - <<'PY'
-          import zipfile
-          with zipfile.ZipFile("dist/GeminiWake-0.3.1.apk") as z:
+          import os, zipfile, hashlib, json
+          from pathlib import Path
+          apk = Path("dist") / os.environ["APK_NAME"]
+          with zipfile.ZipFile(apk) as z:
               for p in ["assets/kws/encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx",
                         "assets/kws/decoder-epoch-13-avg-2-chunk-16-left-64.onnx",
                         "assets/kws/joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx",
@@ -56,9 +91,42 @@ jobs:
                   assert z.getinfo(p).file_size > 0, p
               tokens = {x.rsplit(" ", 1)[0] for x in z.read("assets/kws/tokens.txt").decode().splitlines()}
               assert set("HH EY1 G UW1 AH0 L IH0 JH EH1 M N AY2".split()) <= tokens
+          Path("dist/update.json").write_text(json.dumps({
+              "version": os.environ["VERSION"], "versionCode": int(os.environ["VERSION_CODE"]),
+              "apk": apk.name, "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+              "size": apk.stat().st_size
+          }, indent=2) + "\n")
           PY
-          (cd dist && sha256sum GeminiWake-0.3.1.apk > SHA256SUMS)
+          (cd dist && sha256sum "$name" > SHA256SUMS)
+          rm -f dist/*.idsig
       - uses: actions/upload-artifact@v7
         with:
-          name: GeminiWake-0.3.1
+          name: GeminiWake-${{ steps.package.outputs.version }}
           path: dist/
+      - name: Require stable signing for publishing
+        if: inputs.publish == true
+        run: test "${{ steps.package.outputs.signed }}" = true
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      signed: ${{ steps.package.outputs.signed }}
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.build.outputs.signed == 'true' && github.ref == 'refs/heads/gemini-wake-v0.1.0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: GeminiWake-${{ needs.build.outputs.version }}
+          path: dist
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release create "geminiwake-v$VERSION" "dist/GeminiWake-$VERSION.apk" dist/update.json dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GeminiWake $VERSION" \
+            --notes "Signed GeminiWake $VERSION" --latest

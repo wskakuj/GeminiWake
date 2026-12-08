@@ -34,7 +34,13 @@ public final class BootReceiver extends BroadcastReceiver {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
     }
     @Override public void onReceive(Context context, Intent intent) {
-        if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
+        boolean replaced = Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction());
+        if (!replaced && !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
+        UpdateScheduler.configure(context);
+        if (replaced) {
+            UpdateClient.afterReplacement(context);
+            if (WakeService.active) return;
+        }
         // Repair can run without opening any window or starting a microphone service.
         if (AssistantRepair.enabled(context)) AssistantRepair.restoreIfMissing(context, "boot_completed");
         if (!eligible(context)) {

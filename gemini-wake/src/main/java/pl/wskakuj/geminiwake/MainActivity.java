@@ -26,7 +26,9 @@ public final class MainActivity extends Activity {
     private RadioGroup phrases;
     private RadioButton google, gemini;
     private SeekBar threshold, boost;
-    private CheckBox test, eco, bootResume, bootAuto, repairGoogle;
+    private CheckBox test, eco, bootResume, bootAuto, repairGoogle, autoUpdates;
+    private TextView updateInfo;
+    private android.widget.ProgressBar updateProgress;
     private Button start, stop, manual;
     private SharedPreferences prefs;
     private final Runnable refresh = new Runnable() {
@@ -42,7 +44,7 @@ public final class MainActivity extends Activity {
         layout.setPadding(p, p, p, p);
         TextView title = new TextView(this);
         title.setTextSize(28);
-        title.setText("GeminiWake 0.3.1");
+        title.setText("GeminiWake 0.3.2");
         layout.addView(title);
         TextView desc = new TextView(this);
         desc.setText("Lokalne wykrywanie frazy. Mikrofon jest aktywny tylko po Start; brak zapisu audio i wysylania do sieci. Nasluchuje do Stop. Po wywolaniu Gemini wznawia nasluchiwanie, gdy audio jest wolne. Tryb testowy nie otwiera Gemini. Stale nasluchiwanie moze zwiekszyc zuzycie baterii.");
@@ -180,6 +182,40 @@ public final class MainActivity extends Activity {
         stats = new TextView(this);
         stats.setTextSize(15);
         layout.addView(stats);
+        TextView updateTitle = new TextView(this);
+        updateTitle.setText("Aktualizacje z GitHub");
+        updateTitle.setTextSize(20);
+        layout.addView(updateTitle);
+        autoUpdates = new CheckBox(this);
+        autoUpdates.setText("Automatycznie pobieraj i instaluj podpisane aktualizacje (Wi-Fi)");
+        autoUpdates.setChecked(prefs.getBoolean(UpdateScheduler.AUTO, false));
+        layout.addView(autoUpdates);
+        autoUpdates.setOnCheckedChangeListener((b, enabled) -> {
+            prefs.edit().putBoolean(UpdateScheduler.AUTO, enabled).apply();
+            UpdateScheduler.configure(this);
+            if (enabled) UpdateScheduler.checkSoon(this);
+        });
+        Button permission = new Button(this);
+        permission.setText("Zezwól na instalowanie aktualizacji");
+        permission.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + getPackageName())));
+            } catch (RuntimeException error) {
+                android.widget.Toast.makeText(this, "Otwórz ustawienia instalowania nieznanych aplikacji.",
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
+        layout.addView(permission);
+        Button checkUpdate = new Button(this);
+        checkUpdate.setText("Sprawdź i zainstaluj aktualizację");
+        checkUpdate.setOnClickListener(v -> UpdateScheduler.manual(this));
+        layout.addView(checkUpdate);
+        updateInfo = new TextView(this);
+        layout.addView(updateInfo);
+        updateProgress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        updateProgress.setMax(100);
+        layout.addView(updateProgress);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(layout);
         setContentView(scroll);
@@ -216,6 +252,14 @@ public final class MainActivity extends Activity {
                 + "\nWznowienia mikrofonu w sesji: " + prefs.getInt("session_resumes", 0)
                 + "\nWykrycia lacznie: " + prefs.getInt("hits", 0)
                 + "\nDomyslny asystent: " + service);
+        if (updateInfo != null) {
+            updateInfo.setText((getPackageManager().canRequestPackageInstalls()
+                    ? "Instalowanie aktualizacji: dozwolone" : "Instalowanie aktualizacji: wymaga zezwolenia")
+                    + "\n" + prefs.getString("update_status", "Nie sprawdzano aktualizacji"));
+            int percent = UpdateClient.progress;
+            updateProgress.setVisibility(percent >= 0 ? android.view.View.VISIBLE : android.view.View.GONE);
+            if (percent >= 0) updateProgress.setProgress(percent);
+        }
         SessionMetrics m = WakeService.metrics;
         SessionMetrics.Snapshot s = m != null
                 ? m.snapshot(android.os.SystemClock.elapsedRealtime(), android.os.Process.getElapsedCpuTime())
@@ -261,6 +305,8 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (AssistantRepair.enabled(this)) AssistantRepair.restoreIfMissing(this, "app_resume");
+        UpdateScheduler.configure(this);
+        UpdateScheduler.checkSoon(this);
         ui.post(refresh);
     }
     @Override protected void onPause() { ui.removeCallbacks(refresh); super.onPause(); }
