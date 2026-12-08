@@ -44,6 +44,11 @@ jobs:
           mkdir -p /tmp/gemini-update-tests
           javac -d /tmp/gemini-update-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/UpdatePolicy.java gemini-wake/tests/UpdatePolicyTest.java
           java -cp /tmp/gemini-update-tests pl.wskakuj.geminiwake.UpdatePolicyTest
+      - name: Test ColorGoogle pairing and status policy
+        run: |
+          mkdir -p /tmp/gemini-color-tests
+          javac -d /tmp/gemini-color-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/ColorGooglePolicy.java gemini-wake/tests/ColorGooglePolicyTest.java
+          java -cp /tmp/gemini-color-tests pl.wskakuj.geminiwake.ColorGooglePolicyTest
       - name: Assemble release when stable signing is configured
         env:
           SIGNING_KEY: ${{ secrets.GEMINIWAKE_KEYSTORE_B64 }}

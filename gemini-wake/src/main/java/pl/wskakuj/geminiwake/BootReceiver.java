@@ -37,6 +37,8 @@ public final class BootReceiver extends BroadcastReceiver {
         boolean replaced = Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction());
         if (!replaced && !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
         UpdateScheduler.configure(context);
+        ColorGoogleRepair.cleanupIfIdle(context);
+        ColorGoogleJob.schedule(context);
         if (replaced) {
             UpdateClient.afterReplacement(context);
             if (WakeService.active) return;

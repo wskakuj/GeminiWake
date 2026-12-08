@@ -53,3 +53,7 @@ Brand names and artwork do not imply endorsement or grant trademark rights.
 - Model: sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20, quantized graphs and tokens from the parent fork. Origin: https://www.modelscope.cn/models/pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20 (declared Apache-2.0); upstream release: https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models. The upstream GPTWake README cautions that exact redistribution terms for bundled weights should be confirmed; this build is a personal feasibility test, not a public release. No Japanese model or pronunciation dictionary is packaged.
 - Original GPTWake source (https://github.com/suddenBook/GPTWake) Apache-2.0, used as reference for sherpa-onnx Java API and audio capture settings.
 - ONNX Runtime native library distributed as part of sherpa-onnx Android binaries, MIT: https://github.com/microsoft/onnxruntime/blob/main/LICENSE.
+
+## Local ADB integration (opt-in)
+- LibADB Android 3.1.1 (https://github.com/MuntashirAkon/libadb-android), GPL-3.0-or-later or Apache-2.0; used under GPL-compatible terms.
+- Bouncy Castle (https://www.bouncycastle.org/), MIT-like license; Conscrypt (https://github.com/google/conscrypt), Apache-2.0. Dependencies retain their own notices.
