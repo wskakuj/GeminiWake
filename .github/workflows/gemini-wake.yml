@@ -29,6 +29,8 @@ jobs:
           mkdir -p /tmp/gemini-gate-tests
           javac -d /tmp/gemini-gate-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/QuietGate.java gemini-wake/tests/QuietGateTest.java
           java -cp /tmp/gemini-gate-tests pl.wskakuj.geminiwake.QuietGateTest
+          javac -d /tmp/gemini-speech-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/SpeechGate.java gemini-wake/tests/SpeechGateTest.java
+          java -cp /tmp/gemini-speech-tests pl.wskakuj.geminiwake.SpeechGateTest
       - name: Test session counters and opt-in boot policy
         run: |
           mkdir -p /tmp/gemini-metrics-tests

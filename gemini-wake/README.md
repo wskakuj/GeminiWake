@@ -1,4 +1,7 @@
-# GeminiWake 0.3.2 (personal test build)
+# GeminiWake 0.3.5 (personal test build)
+
+## 0.3.5: experimental ECO
+Existing ECO checkbox (off by default) enables a conservative PCM energy gate with 960 ms RAM-only pre-roll and two-second tail, less frequent audio polling, and release of the explicit wake lock while live capture is confirmed. The microphone remains open; system AudioIn may still hold a wake lock. Quiet speech may be missed; disable ECO for the original continuous decoder. ColorGoogle, sensitivity and boot resume are unchanged. Compare standby tests before claiming savings. Logcat ECO_STATS reports received and decoded frame counts when capture ends.
 
 Independent Android APK; does not replace ColorGoogle, Gemini, GPTWake, or the successful GeminiWake Probe. Uses the same system voice session request as Probe and the pinned offline Zipformer KWS model already present in the parent repository. No internet permission, no audio stored or uploaded, optional boot receiver and optional user-granted display-over-other-apps permission (only for launching a visible activity, never draws overlays), no root or assistant-role changes. Gemini itself may use the internet once launched.
 

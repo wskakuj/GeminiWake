@@ -265,6 +265,7 @@ public final class WakeService extends Service {
                            float score, boolean test, boolean resuming, boolean eco,
                            SessionMetrics session) throws InterruptedException {
         AudioRecord record = null;
+        SpeechGate gate = eco ? new SpeechGate(FRAME) : null;
         try {
             engine.newStream(phrase);
             if (cancelled) return null;
@@ -273,6 +274,13 @@ public final class WakeService extends Service {
             // Count a resume only once the recording configuration and input are live.
             short[] pcm = new short[FRAME];
             float[] frame = new float[FRAME];
+            SpeechGate.Sink sink = new SpeechGate.Sink() {
+                public String feed(short[] samples) {
+                    for (int i = 0; i < FRAME; i++) frame[i] = samples[i] / 32768.0f;
+                    return engine.accept(frame);
+                }
+                public void reset() { engine.newStream(phrase); }
+            };
             int pos = 0;
             long nextCheck = 0;
             long lastTestHit = -1500L;
@@ -281,7 +289,7 @@ public final class WakeService extends Service {
             while (!cancelled) {
                 long now = SystemClock.elapsedRealtime();
                 if (now >= nextCheck) {
-                    renewLock();
+                    if (!eco || !ready) renewLock();
                     String busy = busyReason(audio, ownSession, false);
                     AudioRecordingConfiguration own = record.getActiveRecordingConfiguration();
                     if (own != null && own.isClientSilenced()) busy = "own_capture_silenced";
@@ -291,7 +299,7 @@ public final class WakeService extends Service {
                     }
                     if (!ready && own == null && now - start > 5000L)
                         throw new IllegalStateException("No active recording configuration");
-                    nextCheck = now + 500;
+                    nextCheck = now + (eco ? 1000 : 500);
                 }
                 // A nonblocking read keeps Stop responsive even if the driver stalls.
                 int read = record.read(pcm, pos, FRAME - pos, AudioRecord.READ_NON_BLOCKING);
@@ -300,11 +308,15 @@ public final class WakeService extends Service {
                 if (read == 0) {
                     if (!ready && now - start > 5000L)
                         throw new IllegalStateException("No microphone samples");
-                    Thread.sleep(eco ? 60L : 20L);
+                    // Wait for roughly the missing samples instead of polling every 20 ms.
+                    Thread.sleep(eco ? Math.max(20L, Math.min(75L, (FRAME - pos) / 16L)) : 20L);
                     continue;
                 }
                 pos += read;
-                if (pos < FRAME) continue;
+                if (pos < FRAME) {
+                    if (eco) Thread.sleep(Math.max(5L, Math.min(75L, (FRAME - pos) / 16L)));
+                    continue;
+                }
                 pos = 0;
                 if (!ready) {
                     AudioRecordingConfiguration own = record.getActiveRecordingConfiguration();
@@ -314,6 +326,9 @@ public final class WakeService extends Service {
                     }
                     ready = true;
                     session.captureStarted(SystemClock.elapsedRealtime());
+                    // AudioIn maintains its own lock on this device. ECO tests whether
+                    // the explicit duplicate lock is unnecessary during live input.
+                    if (eco) releaseHeldLock();
                     if (resuming) {
                         count("session_resumes");
                         Log.i(TAG, "MIC_REACQUIRED session=" + ownSession);
@@ -321,8 +336,7 @@ public final class WakeService extends Service {
                     setPhase("LISTENING", "KWS_READY " + WakeEngine.label(phrase)
                             + " threshold=" + threshold + " score=" + score + " test=" + test + " eco=" + eco);
                 }
-                for (int i = 0; i < FRAME; i++) frame[i] = pcm[i] / 32768.0f;
-                String hit = engine.accept(frame);
+                String hit = gate == null ? sink.feed(pcm) : gate.accept(pcm, sink);
                 if (hit == null) continue;
                 if (cancelled) return null;
                 if (!test) return hit;
@@ -335,7 +349,9 @@ public final class WakeService extends Service {
             }
             return null;
         } finally {
+            if (eco) renewLock(); // protect handoff and reacquisition, not live capture
             releaseRecord(record);
+            if (gate != null) Log.i(TAG, "ECO_STATS frames=" + gate.frames + " decoded=" + gate.decoded);
             session.captureEnded(SystemClock.elapsedRealtime());
             engine.releaseStream();
         }
@@ -437,6 +453,13 @@ public final class WakeService extends Service {
             lock.acquire(LOCK_MS);
             nextRenew = now + RENEW_MS;
         }
+    }
+
+    private synchronized void releaseHeldLock() {
+        if (lock != null && lock.isHeld()) {
+            try { lock.release(); } catch (RuntimeException ignored) {}
+        }
+        nextRenew = 0;
     }
 
     private synchronized void releaseLock() {

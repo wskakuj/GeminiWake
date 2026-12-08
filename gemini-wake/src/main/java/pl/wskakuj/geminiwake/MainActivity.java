@@ -123,7 +123,7 @@ public final class MainActivity extends Activity {
         eco.setChecked(prefs.getBoolean("eco", false));
         layout.addView(eco);
         TextView ecoDesc = new TextView(this);
-        ecoDesc.setText("Rzadsze odpytywanie mikrofonu i stanu audio. Model i czułość bez zmian. Może zwiększyć opóźnienie.");
+        ecoDesc.setText("Eksperymentalnie: mniej pracy modelu przy ciszy, rzadsze odpytywanie i mniej blokad uśpienia. Mikrofon pozostaje aktywny. W razie pomijania frazy wyłącz ECO.");
         layout.addView(ecoDesc);
         bootResume = new CheckBox(this);
         bootResume.setText("Wznów po restarcie, jeśli nasłuchiwanie było włączone");
