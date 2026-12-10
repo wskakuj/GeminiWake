@@ -16,13 +16,12 @@ import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
-import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
 public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private TextView status, sensitivity, boostLabel, bootInfo, stats, repairInfo;
+    private TextView sensitivity, boostLabel, bootInfo, stats, repairInfo;
     private RadioGroup phrases;
     private RadioButton google, gemini;
     private SeekBar threshold, boost;
@@ -34,7 +33,9 @@ public final class MainActivity extends Activity {
     private Button toggle, manual, pairButton;
     private TextView colorGoogleInfo;
     private CheckBox colorGoogleAuto;
-    private LinearLayout advanced;
+    private WakeDashboard dashboard;
+    private WakeDashboard.Section mode, detection, startup, assistant, diagnostics, updates;
+    private TextView modeHint, detectionHint;
     private long lastToggle;
     private SharedPreferences prefs;
     private final Runnable refresh = new Runnable() {
@@ -44,57 +45,55 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences(WakeService.PREFS, MODE_PRIVATE);
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        int p = dp(24);
-        layout.setPadding(p, p, p, p);
-        layout.setBackgroundColor(0xff101319);
-        TextView title = new TextView(this);
-        title.setTextSize(32); title.setTextColor(0xffecf1ff); title.setTypeface(null,android.graphics.Typeface.BOLD);
-        title.setText("GeminiWake");
-        layout.addView(title);
-        TextView desc = new TextView(this);
-        desc.setText("Asystent głosowy • lokalne nasłuchiwanie");
-        desc.setTextColor(0xffaeb9ce); desc.setTextSize(15);
-        layout.addView(desc);
-        LinearLayout hero = new LinearLayout(this); hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setPadding(dp(24),dp(28),dp(24),dp(28));
-        hero.setBackground(rounded(0xff1b2231,28));
-        LinearLayout.LayoutParams heroParams = new LinearLayout.LayoutParams(-1,-2);
-        heroParams.setMargins(0,dp(32),0,dp(20)); layout.addView(hero,heroParams);
-        status = new TextView(this); status.setGravity(android.view.Gravity.CENTER);
-        status.setTextSize(20); status.setTextColor(0xffe9efff); hero.addView(status);
-        toggle = new Button(this); toggle.setAllCaps(false); toggle.setTextSize(21);
-        toggle.setTypeface(null,android.graphics.Typeface.BOLD);
-        toggle.setTextColor(0xff101319);
-        LinearLayout.LayoutParams toggleParams = new LinearLayout.LayoutParams(-1,dp(72));
-        toggleParams.setMargins(0,dp(24),0,dp(4)); hero.addView(toggle,toggleParams);
+        dashboard = new WakeDashboard(this, state == null ? null : state.getBundle("sections"));
+        toggle = dashboard.toggle;
         toggle.setOnClickListener(v -> {
-            long now=android.os.SystemClock.elapsedRealtime(); if(now-lastToggle<750)return; lastToggle=now;
-            if(WakeService.active) disarm(); else arm();
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - lastToggle < 750) return;
+            lastToggle = now;
+            if (WakeService.active) disarm(); else arm();
         });
-        TextView note=new TextView(this); note.setText("Dźwięk pozostaje na urządzeniu.");
-        note.setTextColor(0xffaeb9ce); note.setGravity(android.view.Gravity.CENTER); layout.addView(note);
-        Button more=new Button(this); more.setAllCaps(false); more.setText("Ustawienia");
-        more.setTextColor(0xffaeb9ce); more.setBackground(rounded(0xff101319,16));
-        layout.addView(more);
-        advanced=new LinearLayout(this); advanced.setOrientation(LinearLayout.VERTICAL);
-        advanced.setVisibility(android.view.View.GONE); layout.addView(advanced);
-        more.setOnClickListener(v->{boolean open=advanced.getVisibility()!=android.view.View.VISIBLE;
-            advanced.setVisibility(open?android.view.View.VISIBLE:android.view.View.GONE);
-            more.setText(open?"Zamknij ustawienia":"Ustawienia");});
-        LinearLayout root=layout;
-        layout=advanced;
+        mode = dashboard.new Section(dashboard.page, "mode", "Tryb pracy", "", R.drawable.gw_car);
+        LinearLayout layout = mode.body;
+        driverMode = new CheckBox(this);
+        driverMode.setId(R.id.gw_driver);
+        driverMode.setText("Nasłuch tylko w samochodzie");
+        driverMode.setChecked(prefs.getBoolean("driver_mode", false));
+        layout.addView(driverMode);
+        driverDevice = new Button(this);
+        driverDevice.setAllCaps(false);
+        driverDevice.setText(prefs.getString("driver_name", "Wybierz sparowane urządzenie Bluetooth"));
+        driverDevice.setOnClickListener(v -> chooseCar());
+        layout.addView(driverDevice);
+        TextView driverHelp = new TextView(this);
+        driverHelp.setText("Wybierz zestaw używany do rozmów. Po rozłączeniu mikrofon wyłączy się automatycznie.");
+        layout.addView(driverHelp);
+        modeHint = new TextView(this);
+        modeHint.setText("Aby zmienić tryb lub samochód, najpierw wyłącz GeminiWake.");
+        layout.addView(modeHint);
+        WakeDashboard.Section settings = dashboard.new Section(dashboard.page, "settings",
+                "Ustawienia", "Nasłuch, integracje i aktualizacje", R.drawable.gw_settings);
+        settings.body.setPadding(0, 0, 0, 0);
+        detection = dashboard.new Section(settings.body, "detection", "Nasłuch i fraza",
+                "Fraza wybudzająca, czułość i ECO", R.drawable.gw_wave);
+        layout = detection.body;
+        detectionHint = new TextView(this);
+        detectionHint.setText("Aby zmienić ustawienia nasłuchu, najpierw wyłącz GeminiWake.");
+        layout.addView(detectionHint);
         phrases = new RadioGroup(this);
-        google = new RadioButton(this); google.setId(android.view.View.generateViewId());
+        phrases.setId(R.id.gw_phrase_group);
+        google = new RadioButton(this);
+        google.setId(R.id.gw_google);
         google.setText("Hey Google"); phrases.addView(google);
-        gemini = new RadioButton(this); gemini.setId(android.view.View.generateViewId());
+        gemini = new RadioButton(this);
+        gemini.setId(R.id.gw_gemini);
         gemini.setText("Hey Gemini"); phrases.addView(gemini);
         phrases.check(prefs.getInt("phrase", 0) == 1 ? gemini.getId() : google.getId());
         layout.addView(phrases);
         sensitivity = new TextView(this);
         layout.addView(sensitivity);
         threshold = new SeekBar(this);
+        threshold.setId(R.id.gw_threshold);
         threshold.setMax(75);
         threshold.setProgress(Math.round(prefs.getFloat("threshold", 0.05f) * 100) - 5);
         threshold.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -107,6 +106,7 @@ public final class MainActivity extends Activity {
         boostLabel = new TextView(this);
         layout.addView(boostLabel);
         boost = new SeekBar(this);
+        boost.setId(R.id.gw_boost);
         boost.setMax(30);
         boost.setProgress(Math.round((prefs.getFloat("score", 3.5f) - 1f) * 10));
         boost.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -117,28 +117,21 @@ public final class MainActivity extends Activity {
         layout.addView(boost);
         showBoost();
         test = new CheckBox(this);
-        test.setText("Tryb testowy - licz kolejne trafienia bez otwierania Gemini");
+        test.setId(R.id.gw_test);
+        test.setText("Tryb testowy · wykrywaj frazę bez otwierania Gemini");
         test.setChecked(prefs.getBoolean("test", false));
         layout.addView(test);
         eco = new CheckBox(this);
-        eco.setText("Tryb energooszczędny (eksperymentalny)");
+        eco.setId(R.id.gw_eco);
+        eco.setText("Oszczędzanie energii (ECO)");
         eco.setChecked(prefs.getBoolean("eco", false));
         layout.addView(eco);
         TextView ecoDesc = new TextView(this);
-        ecoDesc.setText("Eksperymentalnie: mniej pracy modelu przy ciszy, rzadsze odpytywanie i mniej blokad uśpienia. Mikrofon pozostaje aktywny. W razie pomijania frazy wyłącz ECO.");
+        ecoDesc.setText("Eksperymentalnie ogranicza pracę modelu podczas ciszy. Mikrofon pozostaje aktywny. Jeśli pomija frazę, wyłącz ECO.");
         layout.addView(ecoDesc);
-        driverMode = new CheckBox(this);
-        driverMode.setText("Tryb kierowcy – tylko w samochodzie");
-        driverMode.setChecked(prefs.getBoolean("driver_mode", false));
-        layout.addView(driverMode);
-        driverDevice = new Button(this);
-        driverDevice.setAllCaps(false);
-        driverDevice.setText(prefs.getString("driver_name", "Wybierz sparowane urządzenie Bluetooth"));
-        driverDevice.setOnClickListener(v -> chooseCar());
-        layout.addView(driverDevice);
-        TextView driverHelp = new TextView(this);
-        driverHelp.setText("Nasłuchiwanie tylko po połączeniu zestawu głośnomówiącego (HFP). Poza autem mikrofon jest wyłączony. Uzbrój aplikację głównym przyciskiem.");
-        layout.addView(driverHelp);
+        startup = dashboard.new Section(settings.body, "startup", "Po restarcie",
+                "Wznawianie nasłuchu", R.drawable.gw_clock);
+        layout = startup.body;
         bootResume = new CheckBox(this);
         bootResume.setText("Wznów po restarcie, jeśli nasłuchiwanie było włączone");
         bootResume.setChecked(prefs.getBoolean("boot_resume", false));
@@ -173,6 +166,9 @@ public final class MainActivity extends Activity {
             prefs.edit().putBoolean("boot_auto", enabled).apply();
             render();
         });
+        assistant = dashboard.new Section(settings.body, "assistant", "Asystent i ColorGoogle",
+                "Przycisk zasilania i lokalne ADB", R.drawable.gw_power);
+        layout = assistant.body;
         repairGoogle = new CheckBox(this);
         repairGoogle.setText("Napraw brakującą usługę Google po restarcie");
         repairGoogle.setChecked(AssistantRepair.enabled(this));
@@ -207,6 +203,9 @@ public final class MainActivity extends Activity {
         colorGoogleInfo=new TextView(this); layout.addView(colorGoogleInfo);
         Button repairColor=new Button(this); repairColor.setText("Przywróć ColorGoogle teraz");
         repairColor.setOnClickListener(v->{if(ColorGoogleRepair.enabled(this))ColorGoogleJob.schedule(this);else toast("Włącz przywracanie po sparowaniu.");}); layout.addView(repairColor);
+        diagnostics = dashboard.new Section(settings.body, "diagnostics", "Diagnostyka",
+                "Test asystenta i czas pracy", R.drawable.gw_chart);
+        layout = diagnostics.body;
         manual = new Button(this); manual.setText("Test otwarcia Gemini");
         manual.setOnClickListener(v -> {
             boolean missing = AssistantPolicy.missing(AssistantRepair.current(this));
@@ -231,10 +230,9 @@ public final class MainActivity extends Activity {
         stats = new TextView(this);
         stats.setTextSize(15);
         layout.addView(stats);
-        TextView updateTitle = new TextView(this);
-        updateTitle.setText("Aktualizacje z GitHub");
-        updateTitle.setTextSize(20);
-        layout.addView(updateTitle);
+        updates = dashboard.new Section(settings.body, "updates", "Aktualizacje",
+                "Wersja 0.3.7 · GitHub", R.drawable.gw_update);
+        layout = updates.body;
         autoUpdates = new CheckBox(this);
         autoUpdates.setText("Automatycznie pobieraj i instaluj podpisane aktualizacje (Wi-Fi)");
         autoUpdates.setChecked(prefs.getBoolean(UpdateScheduler.AUTO, false));
@@ -265,52 +263,65 @@ public final class MainActivity extends Activity {
         updateProgress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         updateProgress.setMax(100);
         layout.addView(updateProgress);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(root);
-        scroll.setBackgroundColor(0xff101319);
-        scroll.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});
-        setContentView(scroll);
+        for (WakeDashboard.Section group : new WakeDashboard.Section[]{mode, detection, startup,
+                assistant, diagnostics, updates}) dashboard.styleControls(group.body);
+        driverMode.setOnCheckedChangeListener((button, checked) -> render());
+        setContentView(dashboard.scroll);
+        if (state != null) dashboard.scroll.post(() -> dashboard.scroll.scrollTo(0, state.getInt("scroll")));
         render();
     }
 
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBundle("sections", dashboard.expandedSections());
+        out.putInt("scroll", dashboard.scroll.getScrollY());
+    }
+
     private void showThreshold() {
-        sensitivity.setText("Prog detekcji: " + String.format(java.util.Locale.US, "%.2f",
-                (threshold.getProgress() + 5) / 100f) + " (nizszy = czulszy)");
+        sensitivity.setText("Próg detekcji: " + String.format(java.util.Locale.US, "%.2f",
+                (threshold.getProgress() + 5) / 100f) + " (niższy = większa czułość)");
     }
     private void showBoost() {
         boostLabel.setText("Waga frazy: " + String.format(java.util.Locale.US, "%.1f",
-                1f + boost.getProgress() / 10f) + " (wyzsza = czulsza)");
+                1f + boost.getProgress() / 10f) + " (wyższa = większa czułość)");
     }
     private void render() {
         boolean listening = WakeService.active;
-        toggle.setText(listening ? "Wyłącz GeminiWake" : "Włącz GeminiWake");
-        toggle.setBackground(rounded(listening?0xff9cddc2:0xffa9c7ff,24));
+        boolean driver = driverMode.isChecked();
+        String device = prefs.getString("driver_name", "Wybierz zestaw Bluetooth");
+        String phrase = (listening ? prefs.getInt("phrase", 0) == 1 : gemini.isChecked())
+                ? "Hey Gemini" : "Hey Google";
+        dashboard.state(listening, WakeService.phase, test.isChecked(), phrase,
+                prefs.getString("driver_name", "wybrany w ustawieniach"), driver);
+        mode.describe(driver ? "Tylko w samochodzie · " + device : "Nasłuch ciągły");
+        modeHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
+        detectionHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
         manual.setEnabled(!listening);
         google.setEnabled(!listening); gemini.setEnabled(!listening); threshold.setEnabled(!listening);
         test.setEnabled(!listening); boost.setEnabled(!listening); eco.setEnabled(!listening);
         driverMode.setEnabled(!listening); driverDevice.setEnabled(!listening && driverMode.isChecked());
         bootShell.setEnabled(bootResume.isChecked() && ColorGoogleRepair.enabled(this));
         bootAuto.setEnabled(bootResume.isChecked() && !bootShell.isChecked());
-        bootInfo.setText("Po restarcie: " + (!bootResume.isChecked() ? "wyłączone"
+        if (startup.body.isShown()) bootInfo.setText("Po restarcie: " + (!bootResume.isChecked() ? "wyłączone"
                 : BootReceiver.shellEligible(this) || (bootShell.isChecked() && ColorGoogleRepair.enabled(this))
                     ? "próba bez okna przez lokalne ADB; powiadomienie awaryjne"
                     : bootAuto.isChecked() && Settings.canDrawOverlays(this)
                     ? "mały panel po pierwszym odblokowaniu; powiadomienie awaryjne"
                     : "przycisk Wznów bez okna w powiadomieniu")
                 + "\nStop anuluje automatyczne wznowienie. Tryb testowy nie wznawia się po restarcie.");
-        String service = AssistantRepair.current(this);
-        repairInfo.setText("Usługa głosowa: " + (AssistantPolicy.missing(service) ? "BRAK"
-                : AssistantPolicy.GOOGLE.equals(service) ? "Google skonfigurowany" : "Inna usługa (bez zmian)")
-                + "\nUprawnienie ADB WRITE_SECURE_SETTINGS: "
-                + (AssistantRepair.permitted(this) ? "nadane" : "brak")
-                + "\nNaprawa tylko pustego ustawienia, gdy Google jest domyślnym asystentem.");
-        String phrase = prefs.getInt("phrase",0)==1?"Hey Gemini":"Hey Google";
-        status.setText(!listening ? "Nasłuchiwanie wyłączone" : "WAITING_CAR".equals(WakeService.phase) ? "Czeka na samochód\n"+prefs.getString("driver_name","")+"\nMikrofon wyłączony" : ("LISTENING".equals(WakeService.phase)?"Nasłuchuję":("LOADING".equals(WakeService.phase)?"Uruchamianie…":"Oczekiwanie na mikrofon"))+"\n"+phrase);
-        if(colorGoogleInfo!=null)colorGoogleInfo.setText((ColorGoogleRepair.paired(this)?"Sparowano lokalne ADB":"Nie sparowano lokalnego ADB")
-                +"\n"+prefs.getString("color_google_status","Nie konfigurowano")
-                +"\n"+prefs.getString("boot_shell_status","Wznowienie bez okna: nie testowano")
-                +"\nADB Wi-Fi jest włączane tylko na czas próby. W przypadku awarii sprawdź je w ustawieniach.");
-        if (updateInfo != null) {
+        if (assistant.body.isShown()) {
+            String service = AssistantRepair.current(this);
+            repairInfo.setText("Usługa głosowa: " + (AssistantPolicy.missing(service) ? "BRAK"
+                    : AssistantPolicy.GOOGLE.equals(service) ? "Google skonfigurowany" : "Inna usługa (bez zmian)")
+                    + "\nUprawnienie ADB WRITE_SECURE_SETTINGS: "
+                    + (AssistantRepair.permitted(this) ? "nadane" : "brak")
+                    + "\nNaprawa tylko pustego ustawienia, gdy Google jest domyślnym asystentem.");
+            colorGoogleInfo.setText((ColorGoogleRepair.paired(this)?"Sparowano lokalne ADB":"Nie sparowano lokalnego ADB")
+                    +"\n"+prefs.getString("color_google_status","Nie konfigurowano")
+                    +"\n"+prefs.getString("boot_shell_status","Wznowienie bez okna: nie testowano")
+                    +"\nADB Wi-Fi jest włączane tylko na czas próby. W przypadku awarii sprawdź je w ustawieniach.");
+        }
+        if (updates.body.isShown()) {
             updateInfo.setText((getPackageManager().canRequestPackageInstalls()
                     ? "Instalowanie aktualizacji: dozwolone" : "Instalowanie aktualizacji: wymaga zezwolenia")
                     + "\n" + prefs.getString("update_status", "Nie sprawdzano aktualizacji"));
@@ -318,12 +329,13 @@ public final class MainActivity extends Activity {
             updateProgress.setVisibility(percent >= 0 ? android.view.View.VISIBLE : android.view.View.GONE);
             if (percent >= 0) updateProgress.setProgress(percent);
         }
+        if (!diagnostics.body.isShown()) return;
         SessionMetrics m = WakeService.metrics;
         SessionMetrics.Snapshot s = m != null
                 ? m.snapshot(android.os.SystemClock.elapsedRealtime(), android.os.Process.getElapsedCpuTime())
                 : new SessionMetrics.Snapshot(prefs.getLong("last_elapsed_ms", 0),
                         prefs.getLong("last_capture_ms", 0), prefs.getLong("last_cpu_ms", 0));
-        stats.setText("STATYSTYKI SESJI\nCzas usługi: " + duration(s.elapsedMs)
+        stats.setText("Czas usługi: " + duration(s.elapsedMs)
                 + "\nCzas nasłuchiwania: " + duration(s.captureMs)
                 + "\nCzas CPU procesu: " + duration(s.cpuMs)
                 + String.format(java.util.Locale.US, "\nŚrednie CPU: %.1f%% jednego rdzenia", s.cpuPercent())
@@ -335,10 +347,6 @@ public final class MainActivity extends Activity {
                 seconds / 3600, (seconds / 60) % 60, seconds % 60);
     }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private android.graphics.drawable.GradientDrawable rounded(int color,int radius){
-        android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
-        d.setColor(color); d.setCornerRadius(dp(radius)); return d;
-    }
     private void toast(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
     private void disarm(){
         prefs.edit().putBoolean("armed",false).apply(); BootReceiver.cancelNotice(this);
@@ -379,9 +387,16 @@ public final class MainActivity extends Activity {
                 String name=java.util.Objects.toString(device.getName(),device.getAddress());
                 prefs.edit().putString("driver_address",device.getAddress()).putString("driver_name",name).apply();
                 driverDevice.setText(name);
+                render();
             }).setNegativeButton("Anuluj",null).show();
         } catch (RuntimeException e) { toast("Nie można odczytać listy Bluetooth"); }
     }
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == 11 && DriverMonitor.permitted(this)) chooseCar();
+        if (requestCode == 10) toast("Po nadaniu uprawnień naciśnij Włącz GeminiWake.");
+    }
+
     private void arm() {
         java.util.ArrayList<String> permissions = new java.util.ArrayList<>();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -395,7 +410,9 @@ public final class MainActivity extends Activity {
             return; // User presses Start explicitly after granting.
         }
         if (driverMode.isChecked() && !android.bluetooth.BluetoothAdapter.checkBluetoothAddress(prefs.getString("driver_address", ""))) {
-            toast("Wybierz zestaw głośnomówiący w ustawieniach"); return;
+            mode.expand(true);
+            chooseCar();
+            return;
         }
         prefs.edit().putBoolean("driver_mode",driverMode.isChecked()).apply();
         int phrase = phrases.getCheckedRadioButtonId() == gemini.getId() ? 1 : 0;

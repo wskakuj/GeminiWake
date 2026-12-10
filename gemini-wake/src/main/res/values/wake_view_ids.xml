@@ -1,0 +1,10 @@
+<resources>
+    <item type="id" name="gw_phrase_group" />
+    <item type="id" name="gw_google" />
+    <item type="id" name="gw_gemini" />
+    <item type="id" name="gw_threshold" />
+    <item type="id" name="gw_boost" />
+    <item type="id" name="gw_driver" />
+    <item type="id" name="gw_test" />
+    <item type="id" name="gw_eco" />
+</resources>

@@ -1,0 +1,16 @@
+<resources>
+    <color name="gw_base">#10141D</color>
+    <color name="gw_surface">#1A2130</color>
+    <color name="gw_ink">#F2F4FF</color>
+    <color name="gw_muted">#BBC5DA</color>
+    <color name="gw_accent">#B8C6FF</color>
+    <color name="gw_tint">#2B3654</color>
+    <color name="gw_border">#343F53</color>
+    <color name="gw_disabled">#8995AA</color>
+    <style name="WakeDashboard" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/gw_base</item>
+        <item name="android:colorAccent">@color/gw_accent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
