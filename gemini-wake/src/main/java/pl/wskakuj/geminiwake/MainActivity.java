@@ -214,7 +214,7 @@ public final class MainActivity extends Activity {
         });
         layout.addView(repairNow);
         TextView colorTitle=new TextView(this); colorTitle.setText("ColorGoogle"); colorTitle.setTextSize(20); layout.addView(colorTitle);
-        colorGoogleAuto=new CheckBox(this); colorGoogleAuto.setText("Przywracaj ColorGoogle po restarcie"); layout.addView(colorGoogleAuto);
+        colorGoogleAuto=new CheckBox(this); colorGoogleAuto.setText("Przywracaj ColorGoogle po restarcie i oszczędzaniu energii"); layout.addView(colorGoogleAuto);
         colorGoogleAuto.setChecked(ColorGoogleRepair.enabled(this));
         colorGoogleAuto.setOnCheckedChangeListener((b,enabled)->{
             if(enabled && !ColorGoogleRepair.paired(this)){b.setChecked(false);toast("Najpierw sparuj lokalne ADB.");return;}
@@ -225,7 +225,7 @@ public final class MainActivity extends Activity {
         pairButton=new Button(this); pairButton.setText("Sparuj lokalne ADB"); pairButton.setOnClickListener(v->pairDialog()); layout.addView(pairButton);
         colorGoogleInfo=new TextView(this); layout.addView(colorGoogleInfo);
         Button repairColor=new Button(this); repairColor.setText("Przywróć ColorGoogle teraz");
-        repairColor.setOnClickListener(v->{if(ColorGoogleRepair.enabled(this))ColorGoogleJob.schedule(this);else toast("Włącz przywracanie po sparowaniu.");}); layout.addView(repairColor);
+        repairColor.setOnClickListener(v->{if(ColorGoogleRepair.enabled(this))ColorGoogleJob.force(this);else toast("Włącz przywracanie po sparowaniu.");}); layout.addView(repairColor);
         diagnostics = dashboard.new Section(settings.body, "diagnostics", "Diagnostyka",
                 "Test asystenta i czas pracy", R.drawable.gw_chart);
         layout = diagnostics.body;
@@ -472,6 +472,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         ColorGoogleRepair.cleanupIfIdle(this);
+        ColorGoogleJob.resumePendingIfIdle(this);
         if (AssistantRepair.enabled(this)) AssistantRepair.restoreIfMissing(this, "app_resume");
         UpdateScheduler.configure(this);
         UpdateScheduler.checkSoon(this);
@@ -489,4 +490,5 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(refresh); super.onPause();
     }
 }
+
 

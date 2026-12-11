@@ -48,3 +48,5 @@ OLED/light/system dashboard, pinned listening control and session statistics. On
 ### 0.4.1 — Orb polish
 
 Brighter cyan/purple/pink orb, visible radial halo and soft highlight. System dark uses softer slate surfaces; OLED stays near-black, and system light follows Android.
+
+Opt-in ColorGoogle recovery now requests a forced bridge reconnect after power saver ends; manual repair forces reconnect even if the old agent reports active. A single deferred job can survive ordinary process death. ColorOS force-stop restrictions may still require manually opening GeminiWake. No periodic status polling and no new permissions.

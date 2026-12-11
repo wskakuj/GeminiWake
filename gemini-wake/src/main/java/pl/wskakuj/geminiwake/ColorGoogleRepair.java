@@ -36,14 +36,16 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 final class ColorGoogleRepair {
     static final String AUTO = "color_google_auto", PAIRED = "color_google_paired";
     private static final String WIFI = "adb_wifi_enabled", WRAP = "geminiwake_adb_wrap";
-    private static final String COMMAND =
-            "if ! content call --user 0 --uri content://dev.evoker.homeholdcts.desktopsearch --method status | grep -q 'wakeActive=true'; then " +
+    private static String command(boolean force) {
+        return (ColorGooglePolicy.needsReconnect(force,true) ? "if true; then " :
+            "if ! content call --user 0 --uri content://dev.evoker.homeholdcts.desktopsearch --method status | grep -q 'wakeActive=true'; then ") +
             "content call --user 0 --uri content://dev.evoker.homeholdcts.desktopsearch --method stop >/dev/null; " +
             "i=0; while pidof colorgoogle-search >/dev/null; do i=$((i+1)); [ \"$i\" -lt 10 ] || exit 1; sleep 1; done; " +
             "apk=$(pm path --user 0 dev.evoker.homeholdcts | sed -n 's/^package://p' | head -n 1); " +
             "test -r \"$apk\" || exit 1; export CLASSPATH=\"$apk\"; " +
             "nohup app_process / --nice-name=colorgoogle-search dev.evoker.homeholdcts.DesktopSearchAgent </dev/null >/dev/null 2>&1 & sleep 3; fi; " +
             "content call --user 0 --uri content://dev.evoker.homeholdcts.desktopsearch --method status; echo GEMINIWAKE_DONE";
+    }
     private static final java.util.concurrent.atomic.AtomicBoolean BUSY = new java.util.concurrent.atomic.AtomicBoolean();
     private ColorGoogleRepair() {}
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences(WakeService.PREFS, Context.MODE_PRIVATE); }
@@ -181,9 +183,9 @@ final class ColorGoogleRepair {
         android.app.PendingIntent open=android.app.PendingIntent.getActivity(c,38,new android.content.Intent(c,MainActivity.class),android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         nm.notify(38,new android.app.Notification.Builder(c,"colorgoogle_repair").setSmallIcon(android.R.drawable.stat_notify_error).setContentTitle("Nie przywrócono ColorGoogle").setContentText("Sprawdź Wi-Fi, parowanie i stan debugowania w ustawieniach.").setContentIntent(open).setAutoCancel(true).build());
     }
-    static void restore(Context c) {
-        if (!enabled(c)||!AssistantRepair.permitted(c)||!installed(c)||!wifi(c)) {status(c,"Brak Wi-Fi, uprawnienia lub ColorGoogle");return;}
-        if(!BUSY.compareAndSet(false,true))return;
+    static boolean restore(Context c,boolean force) {
+        if (!enabled(c)||!AssistantRepair.permitted(c)||!installed(c)||!wifi(c)) {status(c,"Brak Wi-Fi, uprawnienia lub ColorGoogle");return false;}
+        if(!BUSY.compareAndSet(false,true))return false;
         ScheduledExecutorService watchdog=Executors.newSingleThreadScheduledExecutor();
         ExecutorService shell=Executors.newSingleThreadExecutor();
         try {
@@ -193,14 +195,14 @@ final class ColorGoogleRepair {
                 setWifi(c,true);
             }
             watchdog.schedule(()->cleanup(c),55,TimeUnit.SECONDS);
-            status(c,"Przywracanie ColorGoogle...");
+            status(c,force?"Ponowne podłączanie ColorGoogle...":"Przywracanie ColorGoogle...");
             try(Manager m=new Manager(c)){
                 int port=port(c);
                 if(!enabled(c)||Thread.currentThread().isInterrupted())throw new InterruptedException();
                 if(!m.connect("127.0.0.1",port) && !m.isConnected())throw new IOException("ADB");
                 if(!enabled(c)||Thread.currentThread().isInterrupted())throw new InterruptedException();
                 Future<String> result=shell.submit(()->{
-                    try(AdbStream stream=m.openStream("shell:"+COMMAND);InputStream in=stream.openInputStream()){
+                    try(AdbStream stream=m.openStream("shell:"+command(force));InputStream in=stream.openInputStream()){
                         ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[512];
                         while(out.size()<8192){
                             int n=in.read(buffer);if(n<0)break;out.write(buffer,0,n);
@@ -215,8 +217,10 @@ final class ColorGoogleRepair {
                     throw new IOException("Agent nieaktywny");
                 status(c,"ColorGoogle aktywny");
                 if(BootReceiver.shellEligible(c))resumeWake(c,m,shell);
+                return true;
             }
-        } catch(Exception e){status(c,"Nie przywrócono ColorGoogle ("+e.getClass().getSimpleName()+")"); if(enabled(c))warn(c); }
+        } catch(Exception e){status(c,"Nie przywrócono ColorGoogle ("+e.getClass().getSimpleName()+")"); if(enabled(c))warn(c); return false; }
         finally{shell.shutdownNow();watchdog.shutdownNow();cleanup(c);BUSY.set(false);}
     }
 }
+
