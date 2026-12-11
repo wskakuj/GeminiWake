@@ -1,18 +1,15 @@
 <resources>
-    <color name="gw_base">#05070D</color>
-    <color name="gw_accent">#8AB4F8</color>
-    <style name="WakeDashboard" parent="@android:style/Theme.Material.NoActionBar">
+    <color name="gw_base">#F4F5FA</color>
+    <color name="gw_surface">#FFFFFF</color>
+    <color name="gw_ink">#182235</color>
+    <color name="gw_muted">#4C586F</color>
+    <color name="gw_accent">#4055AE</color>
+    <color name="gw_tint">#E5EAFF</color>
+    <color name="gw_border">#DCE0EB</color>
+    <color name="gw_disabled">#7C8496</color>
+    <style name="WakeDashboard" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/gw_base</item>
         <item name="android:colorAccent">@color/gw_accent</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
-    </style>
-    <style name="WakeDashboardSystemDark" parent="WakeDashboard">
-        <item name="android:windowBackground">#11151F</item>
-    </style>
-    <style name="WakeDashboardLight" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F6F7FB</item>
-        <item name="android:colorAccent">#2B4ACB</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>

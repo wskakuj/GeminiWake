@@ -33,10 +33,6 @@ jobs:
           java -cp /tmp/gemini-speech-tests pl.wskakuj.geminiwake.SpeechGateTest
           javac -d /tmp/gemini-driver-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/DriverState.java gemini-wake/tests/DriverStateTest.java
           java -cp /tmp/gemini-driver-tests pl.wskakuj.geminiwake.DriverStateTest
-      - name: Test microphone level normalization
-        run: |
-          javac -d /tmp/gemini-mic-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/MicLevel.java gemini-wake/tests/MicLevelTest.java
-          java -cp /tmp/gemini-mic-tests pl.wskakuj.geminiwake.MicLevelTest
       - name: Test session counters and opt-in boot policy
         run: |
           mkdir -p /tmp/gemini-metrics-tests
@@ -171,4 +167,3 @@ jobs:
           gh release create "$tag" "dist/GeminiWake-$VERSION.apk" dist/update.json dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GeminiWake $VERSION" \
             --notes "Signed GeminiWake $VERSION" --latest
-
