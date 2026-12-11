@@ -34,7 +34,7 @@ public final class BootResumeActivity extends Activity {
         layout.setPadding(p, p, p, p);
         boolean dark=WakeDashboard.isDark(this);
         android.graphics.drawable.GradientDrawable panel=new android.graphics.drawable.GradientDrawable();
-        panel.setColor(dark?0xff11151f:0xffffffff);
+        panel.setColor(dark?(WakeDashboard.isSystemTheme(this)?0xff222633:0xff11151f):0xffffffff);
         panel.setCornerRadius(24*getResources().getDisplayMetrics().density);
         layout.setBackground(panel);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));

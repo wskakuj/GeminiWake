@@ -39,9 +39,10 @@ final class WakeDashboard {
         this.host = host;
         sections = restored == null ? new Bundle() : new Bundle(restored);
         dark = isDark(host);
-        base = dark ? 0xff05070d : 0xfff6f7fb;
-        surface = dark ? 0xff11151f : 0xffffffff;
-        surface2 = dark ? 0xff171d2b : 0xffeef1f8;
+        boolean oled = dark && !isSystemTheme(host);
+        base = dark ? (oled ? 0xff05070d : 0xff11151f) : 0xfff6f7fb;
+        surface = dark ? (oled ? 0xff11151f : 0xff222633) : 0xffffffff;
+        surface2 = dark ? (oled ? 0xff171d2b : 0xff2a3040) : 0xffeef1f8;
         ink = dark ? 0xfff4f6ff : 0xff141a2a;
         muted = dark ? 0xffa7b0c4 : 0xff55617a;
         accent = dark ? 0xff8ab4f8 : 0xff2b4acb;
@@ -104,7 +105,7 @@ final class WakeDashboard {
         TextView title=label("GeminiWake",20,ink,true);
         title.setPadding(dp(10),0,0,0);title.setAccessibilityHeading(true);
         brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=label("0.4.0",12,muted,true);
+        TextView version=label("0.4.1",12,muted,true);
         version.setPadding(dp(10),dp(6),dp(10),dp(6));version.setBackground(shape(surface2,99));
         brand.addView(version);
         page.addView(brand);
@@ -130,6 +131,9 @@ final class WakeDashboard {
         cpuValue=tile(bento,"CPU",true);
     }
 
+    static boolean isSystemTheme(Activity host) {
+        return "system".equals(host.getSharedPreferences(WakeService.PREFS,0).getString("ui_theme","dark"));
+    }
     static boolean isDark(Activity host) {
         String theme=host.getSharedPreferences(WakeService.PREFS,0).getString("ui_theme","dark");
         if("light".equals(theme))return false;
