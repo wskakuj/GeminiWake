@@ -22,8 +22,7 @@ import android.widget.TextView;
 public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView sensitivity, boostLabel, bootInfo, stats, repairInfo;
-    private RadioGroup phrases;
-    private RadioButton google, gemini;
+
     private SeekBar threshold, boost;
     private CheckBox test, eco, bootResume, bootAuto, bootShell, repairGoogle, autoUpdates;
     private CheckBox driverMode;
@@ -34,7 +33,7 @@ public final class MainActivity extends Activity {
     private TextView colorGoogleInfo;
     private CheckBox colorGoogleAuto;
     private WakeDashboard dashboard;
-    private WakeDashboard.Section mode, detection, startup, assistant, diagnostics, updates;
+    private WakeDashboard.Section mode, appearance, detection, startup, assistant, diagnostics, updates;
     private TextView modeHint, detectionHint;
     private long lastToggle;
     private SharedPreferences prefs;
@@ -42,7 +41,21 @@ public final class MainActivity extends Activity {
         @Override public void run() { render(); ui.postDelayed(this, 500); }
     };
 
+    private boolean visualRunning;
+    private final android.graphics.Rect orbVisible = new android.graphics.Rect();
+    private final android.view.Choreographer.FrameCallback visual = new android.view.Choreographer.FrameCallback() {
+        @Override public void doFrame(long time) {
+            if (!visualRunning) return;
+            boolean visible=dashboard.orb.isShown() && dashboard.orb.getGlobalVisibleRect(orbVisible)
+                    && hasWindowFocus();
+            WakeService.levelWanted=visible && WakeService.active && "LISTENING".equals(WakeService.phase);
+            if(visible) dashboard.orb.frame(WakeService.micLevel, WakeService.lastHitAt);
+            else WakeService.micLevel=0;
+            android.view.Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
     @Override public void onCreate(Bundle state) {
+        setTheme(WakeDashboard.isDark(this) ? R.style.WakeDashboard : R.style.WakeDashboardLight);
         super.onCreate(state);
         prefs = getSharedPreferences(WakeService.PREFS, MODE_PRIVATE);
         dashboard = new WakeDashboard(this, state == null ? null : state.getBundle("sections"));
@@ -74,22 +87,30 @@ public final class MainActivity extends Activity {
         WakeDashboard.Section settings = dashboard.new Section(dashboard.page, "settings",
                 "Ustawienia", "Nasłuch, integracje i aktualizacje", R.drawable.gw_settings);
         settings.body.setPadding(0, 0, 0, 0);
-        detection = dashboard.new Section(settings.body, "detection", "Nasłuch i fraza",
-                "Fraza wybudzająca, czułość i ECO", R.drawable.gw_wave);
+        appearance = dashboard.new Section(settings.body, "appearance", "Wygląd", "", R.drawable.gw_settings);
+        RadioGroup themes = new RadioGroup(this);
+        String[] keys = {"dark", "light", "system"};
+        String[] titles = {"Ciemny OLED", "Jasny", "Systemowy"};
+        String chosen = prefs.getString("ui_theme", "dark");
+        for (int i=0;i<keys.length;i++) {
+            RadioButton radio = new RadioButton(this); radio.setId(android.view.View.generateViewId());
+            radio.setText(titles[i]); radio.setTag(keys[i]); themes.addView(radio);
+            if (keys[i].equals(chosen)) radio.setChecked(true);
+        }
+        appearance.body.addView(themes);
+        appearance.describe("light".equals(chosen) ? "Jasny" : "system".equals(chosen) ? "Systemowy" : "Ciemny OLED");
+        themes.setOnCheckedChangeListener((group,id)->{
+            android.view.View v=group.findViewById(id);
+            if(v != null && !v.getTag().equals(prefs.getString("ui_theme","dark"))) {
+                prefs.edit().putString("ui_theme",(String)v.getTag()).apply(); recreate();
+            }
+        });
+        detection = dashboard.new Section(settings.body, "detection", "Nasłuch",
+                "Czułość i ECO", R.drawable.gw_wave);
         layout = detection.body;
         detectionHint = new TextView(this);
         detectionHint.setText("Aby zmienić ustawienia nasłuchu, najpierw wyłącz GeminiWake.");
         layout.addView(detectionHint);
-        phrases = new RadioGroup(this);
-        phrases.setId(R.id.gw_phrase_group);
-        google = new RadioButton(this);
-        google.setId(R.id.gw_google);
-        google.setText("Hey Google"); phrases.addView(google);
-        gemini = new RadioButton(this);
-        gemini.setId(R.id.gw_gemini);
-        gemini.setText("Hey Gemini"); phrases.addView(gemini);
-        phrases.check(prefs.getInt("phrase", 0) == 1 ? gemini.getId() : google.getId());
-        layout.addView(phrases);
         sensitivity = new TextView(this);
         layout.addView(sensitivity);
         threshold = new SeekBar(this);
@@ -231,7 +252,7 @@ public final class MainActivity extends Activity {
         stats.setTextSize(15);
         layout.addView(stats);
         updates = dashboard.new Section(settings.body, "updates", "Aktualizacje",
-                "Wersja 0.3.7 · GitHub", R.drawable.gw_update);
+                "Wersja 0.4.0 · GitHub", R.drawable.gw_update);
         layout = updates.body;
         autoUpdates = new CheckBox(this);
         autoUpdates.setText("Automatycznie pobieraj i instaluj podpisane aktualizacje (Wi-Fi)");
@@ -263,10 +284,10 @@ public final class MainActivity extends Activity {
         updateProgress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         updateProgress.setMax(100);
         layout.addView(updateProgress);
-        for (WakeDashboard.Section group : new WakeDashboard.Section[]{mode, detection, startup,
+        for (WakeDashboard.Section group : new WakeDashboard.Section[]{mode, appearance, detection, startup,
                 assistant, diagnostics, updates}) dashboard.styleControls(group.body);
         driverMode.setOnCheckedChangeListener((button, checked) -> render());
-        setContentView(dashboard.scroll);
+        setContentView(dashboard.root);
         if (state != null) dashboard.scroll.post(() -> dashboard.scroll.scrollTo(0, state.getInt("scroll")));
         render();
     }
@@ -289,15 +310,29 @@ public final class MainActivity extends Activity {
         boolean listening = WakeService.active;
         boolean driver = driverMode.isChecked();
         String device = prefs.getString("driver_name", "Wybierz zestaw Bluetooth");
-        String phrase = (listening ? prefs.getInt("phrase", 0) == 1 : gemini.isChecked())
-                ? "Hey Gemini" : "Hey Google";
+        String phrase = "Hey Google";
         dashboard.state(listening, WakeService.phase, test.isChecked(), phrase,
                 prefs.getString("driver_name", "wybrany w ustawieniach"), driver);
         mode.describe(driver ? "Tylko w samochodzie · " + device : "Nasłuch ciągły");
+        mode.setStatus(driver && !android.bluetooth.BluetoothAdapter.checkBluetoothAddress(prefs.getString("driver_address","")) ? -1 : 1);
+        detection.describe(String.format(java.util.Locale.forLanguageTag("pl-PL"),"Próg %.2f · waga %.1f",
+                (threshold.getProgress()+5)/100f,1f+boost.getProgress()/10f)
+                +(eco.isChecked()?" · ECO":"")+(test.isChecked()?" · test":""));
+        detection.setStatus(test.isChecked()?-1:1);
+        startup.describe(bootResume.isChecked()?"Wznowienie włączone":"Wyłączone");
+        startup.setStatus(!bootResume.isChecked()?0:bootShell.isChecked()&&!ColorGoogleRepair.enabled(this)
+                ||bootAuto.isChecked()&&!bootShell.isChecked()&&!Settings.canDrawOverlays(this)?-1:1);
+        String currentService=AssistantRepair.current(this);
+        boolean googleOk=AssistantPolicy.GOOGLE.equals(currentService);
+        assistant.describe((googleOk?"Usługa Google OK":AssistantPolicy.missing(currentService)?"Brak usługi głosowej":"Inna usługa głosowa")
+                +(ColorGoogleRepair.paired(this)?" · ADB sparowane":""));
+        assistant.setStatus(googleOk?1:-1);
+        updates.describe("Wersja 0.4.0 · automatyczne "+(autoUpdates.isChecked()?"wł.":"wył."));
+        updates.setStatus(autoUpdates.isChecked()?1:0);
         modeHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
         detectionHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
         manual.setEnabled(!listening);
-        google.setEnabled(!listening); gemini.setEnabled(!listening); threshold.setEnabled(!listening);
+        threshold.setEnabled(!listening);
         test.setEnabled(!listening); boost.setEnabled(!listening); eco.setEnabled(!listening);
         driverMode.setEnabled(!listening); driverDevice.setEnabled(!listening && driverMode.isChecked());
         bootShell.setEnabled(bootResume.isChecked() && ColorGoogleRepair.enabled(this));
@@ -329,12 +364,14 @@ public final class MainActivity extends Activity {
             updateProgress.setVisibility(percent >= 0 ? android.view.View.VISIBLE : android.view.View.GONE);
             if (percent >= 0) updateProgress.setProgress(percent);
         }
-        if (!diagnostics.body.isShown()) return;
         SessionMetrics m = WakeService.metrics;
         SessionMetrics.Snapshot s = m != null
                 ? m.snapshot(android.os.SystemClock.elapsedRealtime(), android.os.Process.getElapsedCpuTime())
                 : new SessionMetrics.Snapshot(prefs.getLong("last_elapsed_ms", 0),
                         prefs.getLong("last_capture_ms", 0), prefs.getLong("last_cpu_ms", 0));
+        dashboard.setStats(duration(s.captureMs),prefs.getInt("session_hits",0),s.cpuPercent());
+        diagnostics.describe("Sesja "+duration(s.captureMs)+String.format(java.util.Locale.forLanguageTag("pl-PL")," · CPU %.1f%%",s.cpuPercent()));
+        if (!diagnostics.body.isShown()) return;
         stats.setText("Czas usługi: " + duration(s.elapsedMs)
                 + "\nCzas nasłuchiwania: " + duration(s.captureMs)
                 + "\nCzas CPU procesu: " + duration(s.cpuMs)
@@ -415,7 +452,7 @@ public final class MainActivity extends Activity {
             return;
         }
         prefs.edit().putBoolean("driver_mode",driverMode.isChecked()).apply();
-        int phrase = phrases.getCheckedRadioButtonId() == gemini.getId() ? 1 : 0;
+        int phrase = 0;
         float t = (threshold.getProgress() + 5) / 100f;
         float score = 1f + boost.getProgress() / 10f;
         boolean onlyTest = test.isChecked();
@@ -436,7 +473,18 @@ public final class MainActivity extends Activity {
         if (AssistantRepair.enabled(this)) AssistantRepair.restoreIfMissing(this, "app_resume");
         UpdateScheduler.configure(this);
         UpdateScheduler.checkSoon(this);
+        visualRunning=true;
+        WakeService.levelWanted=false;
+        dashboard.orb.running(true);
+        android.view.Choreographer.getInstance().postFrameCallback(visual);
         ui.post(refresh);
     }
-    @Override protected void onPause() { ui.removeCallbacks(refresh); super.onPause(); }
+    @Override protected void onPause() {
+        visualRunning=false;
+        WakeService.levelWanted=false; WakeService.micLevel=0;
+        android.view.Choreographer.getInstance().removeFrameCallback(visual);
+        dashboard.orb.running(false);
+        ui.removeCallbacks(refresh); super.onPause();
+    }
 }
+

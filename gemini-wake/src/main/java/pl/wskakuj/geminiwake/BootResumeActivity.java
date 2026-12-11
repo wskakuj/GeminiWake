@@ -23,6 +23,7 @@ public final class BootResumeActivity extends Activity {
     private final Runnable attempt = this::tryResume;
 
     @Override protected void onCreate(Bundle state) {
+        setTheme(WakeDashboard.isDark(this)?R.style.BootResumePanelDark:R.style.BootResumePanel);
         super.onCreate(state);
         if (!BootReceiver.eligible(this)) { finish(); return; }
         LinearLayout layout = new LinearLayout(this);
@@ -31,6 +32,12 @@ public final class BootResumeActivity extends Activity {
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         int p = (int) (16 * getResources().getDisplayMetrics().density);
         layout.setPadding(p, p, p, p);
+        boolean dark=WakeDashboard.isDark(this);
+        android.graphics.drawable.GradientDrawable panel=new android.graphics.drawable.GradientDrawable();
+        panel.setColor(dark?0xff11151f:0xffffffff);
+        panel.setCornerRadius(24*getResources().getDisplayMetrics().density);
+        layout.setBackground(panel);
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
         message = new TextView(this);
         message.setTextSize(16);
         message.setText("Wznawianie nasłuchiwania…");
@@ -49,6 +56,7 @@ public final class BootResumeActivity extends Activity {
             }
             finish();
         });
+        stylePill(cancel,dark);
         layout.addView(cancel);
         Button retry = new Button(this);
         retry.setText("Wznów teraz");
@@ -56,11 +64,20 @@ public final class BootResumeActivity extends Activity {
             ui.removeCallbacks(attempt);
             tryResume();
         });
+        stylePill(retry,dark);
         layout.addView(retry);
         setContentView(layout);
         getWindow().setLayout(android.view.WindowManager.LayoutParams.WRAP_CONTENT,
                 android.view.WindowManager.LayoutParams.WRAP_CONTENT);
         getWindow().setGravity(android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+    }
+    private void stylePill(Button button,boolean dark) {
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(dark?0xff1b2745:0xffe8edff);bg.setCornerRadius(30*getResources().getDisplayMetrics().density);
+        button.setAllCaps(false);button.setTextColor(dark?0xff8ab4f8:0xff2b4acb);
+        button.setBackgroundTintList(null);button.setStateListAnimator(null);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x224f68ba),bg,null));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=(int)(8*getResources().getDisplayMetrics().density);button.setLayoutParams(lp);
     }
     @Override protected void onResume() {
         super.onResume();
@@ -131,3 +148,4 @@ public final class BootResumeActivity extends Activity {
         super.onDestroy();
     }
 }
+

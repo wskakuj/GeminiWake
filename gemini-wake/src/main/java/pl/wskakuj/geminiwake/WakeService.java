@@ -46,6 +46,9 @@ public final class WakeService extends Service {
     static volatile String status = "Nie nasluchuje";
     static volatile String phase = "STOPPED";
     static volatile SessionMetrics metrics;
+    static volatile float micLevel;
+    static volatile boolean levelWanted;
+    static volatile long lastHitAt;
     private volatile boolean cancelled;
     private volatile boolean destroyed;
     private volatile Thread worker;
@@ -106,7 +109,8 @@ public final class WakeService extends Service {
             return START_NOT_STICKY;
         }
         if (worker != null) return START_NOT_STICKY;
-        int phrase = intent.getIntExtra("phrase", 0) == 1 ? 1 : 0;
+        int phrase = 0; // UI v2 supports Hey Google only.
+        micLevel = 0; lastHitAt = 0;
         float requested = intent.getFloatExtra("threshold", 0.05f);
         final float threshold = Float.isFinite(requested) ? Math.max(0.05f, Math.min(0.80f, requested)) : 0.05f;
         float requestedScore = intent.getFloatExtra("score", 3.5f);
@@ -138,7 +142,7 @@ public final class WakeService extends Service {
         cancelled = false;
         active = true;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putInt("session_hits", 0).putInt("session_resumes", 0)
+                .putInt("phrase", 0).putInt("session_hits", 0).putInt("session_resumes", 0)
                 .putBoolean("armed", !test).apply();
         if(!shellResume)BootReceiver.cancelNotice(this);
         SessionMetrics session = new SessionMetrics(SystemClock.elapsedRealtime(),
@@ -158,6 +162,7 @@ public final class WakeService extends Service {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_wake_notification)
+                .setColor(0xff8ab4f8)
                 .setContentTitle("GeminiWake - " + title)
                 .setContentText(message)
                 .setContentIntent(open)
@@ -177,6 +182,7 @@ public final class WakeService extends Service {
     private void setPhase(String state, String message) {
         if (destroyed) return;
         phase = state;
+        if (!"LISTENING".equals(state)) micLevel = 0;
         setStatus(state + " " + message);
         String title = "Pauza mikrofonu";
         if ("LISTENING".equals(state)) { title = "mikrofon aktywny"; if(shellResume)BootReceiver.cancelNotice(this); }
@@ -191,6 +197,7 @@ public final class WakeService extends Service {
     }
 
     private void countHit() {
+        lastHitAt = SystemClock.elapsedRealtime();
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         prefs.edit().putInt("hits", prefs.getInt("hits", 0) + 1)
                 .putInt("session_hits", prefs.getInt("session_hits", 0) + 1).apply();
@@ -344,6 +351,10 @@ public final class WakeService extends Service {
                     setPhase("LISTENING", "KWS_READY " + WakeEngine.label(phrase)
                             + " threshold=" + threshold + " score=" + score + " test=" + test + " eco=" + eco);
                 }
+                if (levelWanted && ready) {
+                    float level = MicLevel.normalize(MicLevel.rms(pcm));
+                    if (levelWanted && !destroyed) micLevel = level;
+                }
                 String hit = gate == null ? sink.feed(pcm) : gate.accept(pcm, sink);
                 if (hit == null) continue;
                 if (!allowed()) return null;
@@ -360,6 +371,7 @@ public final class WakeService extends Service {
             if (eco) renewLock(); // protect handoff and reacquisition, not live capture
             releaseRecord(record);
             if (gate != null) Log.i(TAG, "ECO_STATS frames=" + gate.frames + " decoded=" + gate.decoded);
+            micLevel = 0;
             session.captureEnded(SystemClock.elapsedRealtime());
             engine.releaseStream();
         }
@@ -466,6 +478,7 @@ public final class WakeService extends Service {
             main.post(() -> {
                 if (destroyed) return;
                 phase = "STOPPED";
+        micLevel = 0;
                 setStatus(last);
                 stopForeground(STOP_FOREGROUND_REMOVE);
                 stopSelf();
@@ -504,8 +517,10 @@ public final class WakeService extends Service {
         if (worker != null) worker.interrupt();
         active = false;
         phase = "STOPPED";
+        micLevel = 0;
         releaseLock();
         if (driver != null) { driver.close(); }
         super.onDestroy();
     }
 }
+
