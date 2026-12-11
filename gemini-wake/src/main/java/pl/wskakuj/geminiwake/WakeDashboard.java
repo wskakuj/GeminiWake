@@ -105,7 +105,7 @@ final class WakeDashboard {
         TextView title=label("GeminiWake",20,ink,true);
         title.setPadding(dp(10),0,0,0);title.setAccessibilityHeading(true);
         brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=label("0.4.1",12,muted,true);
+        TextView version=label("0.4.3",12,muted,true);
         version.setPadding(dp(10),dp(6),dp(10),dp(6));version.setBackground(shape(surface2,99));
         brand.addView(version);
         page.addView(brand);

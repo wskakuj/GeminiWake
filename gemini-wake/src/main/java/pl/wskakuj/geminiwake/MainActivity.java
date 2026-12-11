@@ -254,7 +254,7 @@ public final class MainActivity extends Activity {
         stats.setTextSize(15);
         layout.addView(stats);
         updates = dashboard.new Section(settings.body, "updates", "Aktualizacje",
-                "Wersja 0.4.1 · GitHub", R.drawable.gw_update);
+                "Wersja 0.4.3 · GitHub", R.drawable.gw_update);
         layout = updates.body;
         autoUpdates = new CheckBox(this);
         autoUpdates.setText("Automatycznie pobieraj i instaluj podpisane aktualizacje (Wi-Fi)");
@@ -329,7 +329,7 @@ public final class MainActivity extends Activity {
         assistant.describe((googleOk?"Usługa Google OK":AssistantPolicy.missing(currentService)?"Brak usługi głosowej":"Inna usługa głosowa")
                 +(ColorGoogleRepair.paired(this)?" · ADB sparowane":""));
         assistant.setStatus(googleOk?1:-1);
-        updates.describe("Wersja 0.4.1 · automatyczne "+(autoUpdates.isChecked()?"wł.":"wył."));
+        updates.describe("Wersja 0.4.3 · automatyczne "+(autoUpdates.isChecked()?"wł.":"wył."));
         updates.setStatus(autoUpdates.isChecked()?1:0);
         modeHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
         detectionHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);

@@ -66,8 +66,8 @@ android {
         applicationId = "pl.wskakuj.geminiwake"
         minSdk = 32
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.4.1"
+        versionCode = 15
+        versionName = "0.4.3"
         ndk { abiFilters += "arm64-v8a" }
     }
     sourceSets.getByName("main").jniLibs.srcDir("../app/src/main/jniLibs")
