@@ -66,8 +66,8 @@ android {
         applicationId = "pl.wskakuj.geminiwake"
         minSdk = 32
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.4.2"
+        versionCode = 15
+        versionName = "0.4.3"
         ndk { abiFilters += "arm64-v8a" }
     }
     sourceSets.getByName("main").jniLibs.srcDir("../app/src/main/jniLibs")
@@ -94,4 +94,5 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
     implementation("org.conscrypt:conscrypt-android:2.5.3")
 }
+
 
