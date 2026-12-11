@@ -44,3 +44,9 @@ Generate a private PKCS12 keystore locally with alias geminiwake, store and key 
 ### 0.4.0 — Orb
 
 OLED/light/system dashboard, pinned listening control and session statistics. Only Hey Google is offered; existing detection settings and driver/boot behavior are retained. The microphone RMS level is calculated only while the dashboard is visible, and is never stored, logged or transmitted.
+
+### 0.4.1 — Orb polish
+
+Brighter cyan/purple/pink orb, visible radial halo and soft highlight. System dark uses softer slate surfaces; OLED stays near-black, and system light follows Android.
+
+Opt-in ColorGoogle recovery now requests a forced bridge reconnect after power saver ends; manual repair forces reconnect even if the old agent reports active. A single deferred job can survive ordinary process death. ColorOS force-stop restrictions may still require manually opening GeminiWake. No periodic status polling and no new permissions.

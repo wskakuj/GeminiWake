@@ -55,7 +55,9 @@ public final class MainActivity extends Activity {
         }
     };
     @Override public void onCreate(Bundle state) {
-        setTheme(WakeDashboard.isDark(this) ? R.style.WakeDashboard : R.style.WakeDashboardLight);
+        setTheme(WakeDashboard.isDark(this)
+                ? (WakeDashboard.isSystemTheme(this) ? R.style.WakeDashboardSystemDark : R.style.WakeDashboard)
+                : R.style.WakeDashboardLight);
         super.onCreate(state);
         prefs = getSharedPreferences(WakeService.PREFS, MODE_PRIVATE);
         dashboard = new WakeDashboard(this, state == null ? null : state.getBundle("sections"));
@@ -98,7 +100,7 @@ public final class MainActivity extends Activity {
             if (keys[i].equals(chosen)) radio.setChecked(true);
         }
         appearance.body.addView(themes);
-        appearance.describe("light".equals(chosen) ? "Jasny" : "system".equals(chosen) ? "Systemowy" : "Ciemny OLED");
+        appearance.describe("light".equals(chosen) ? "Jasny" : "system".equals(chosen) ? "Systemowy · "+(WakeDashboard.isDark(this)?"ciemny":"jasny") : "Ciemny OLED");
         themes.setOnCheckedChangeListener((group,id)->{
             android.view.View v=group.findViewById(id);
             if(v != null && !v.getTag().equals(prefs.getString("ui_theme","dark"))) {
@@ -212,7 +214,7 @@ public final class MainActivity extends Activity {
         });
         layout.addView(repairNow);
         TextView colorTitle=new TextView(this); colorTitle.setText("ColorGoogle"); colorTitle.setTextSize(20); layout.addView(colorTitle);
-        colorGoogleAuto=new CheckBox(this); colorGoogleAuto.setText("Przywracaj ColorGoogle po restarcie"); layout.addView(colorGoogleAuto);
+        colorGoogleAuto=new CheckBox(this); colorGoogleAuto.setText("Przywracaj ColorGoogle po restarcie i oszczędzaniu energii"); layout.addView(colorGoogleAuto);
         colorGoogleAuto.setChecked(ColorGoogleRepair.enabled(this));
         colorGoogleAuto.setOnCheckedChangeListener((b,enabled)->{
             if(enabled && !ColorGoogleRepair.paired(this)){b.setChecked(false);toast("Najpierw sparuj lokalne ADB.");return;}
@@ -223,7 +225,7 @@ public final class MainActivity extends Activity {
         pairButton=new Button(this); pairButton.setText("Sparuj lokalne ADB"); pairButton.setOnClickListener(v->pairDialog()); layout.addView(pairButton);
         colorGoogleInfo=new TextView(this); layout.addView(colorGoogleInfo);
         Button repairColor=new Button(this); repairColor.setText("Przywróć ColorGoogle teraz");
-        repairColor.setOnClickListener(v->{if(ColorGoogleRepair.enabled(this))ColorGoogleJob.schedule(this);else toast("Włącz przywracanie po sparowaniu.");}); layout.addView(repairColor);
+        repairColor.setOnClickListener(v->{if(ColorGoogleRepair.enabled(this))ColorGoogleJob.force(this);else toast("Włącz przywracanie po sparowaniu.");}); layout.addView(repairColor);
         diagnostics = dashboard.new Section(settings.body, "diagnostics", "Diagnostyka",
                 "Test asystenta i czas pracy", R.drawable.gw_chart);
         layout = diagnostics.body;
@@ -252,7 +254,7 @@ public final class MainActivity extends Activity {
         stats.setTextSize(15);
         layout.addView(stats);
         updates = dashboard.new Section(settings.body, "updates", "Aktualizacje",
-                "Wersja 0.4.0 · GitHub", R.drawable.gw_update);
+                "Wersja 0.4.1 · GitHub", R.drawable.gw_update);
         layout = updates.body;
         autoUpdates = new CheckBox(this);
         autoUpdates.setText("Automatycznie pobieraj i instaluj podpisane aktualizacje (Wi-Fi)");
@@ -327,7 +329,7 @@ public final class MainActivity extends Activity {
         assistant.describe((googleOk?"Usługa Google OK":AssistantPolicy.missing(currentService)?"Brak usługi głosowej":"Inna usługa głosowa")
                 +(ColorGoogleRepair.paired(this)?" · ADB sparowane":""));
         assistant.setStatus(googleOk?1:-1);
-        updates.describe("Wersja 0.4.0 · automatyczne "+(autoUpdates.isChecked()?"wł.":"wył."));
+        updates.describe("Wersja 0.4.1 · automatyczne "+(autoUpdates.isChecked()?"wł.":"wył."));
         updates.setStatus(autoUpdates.isChecked()?1:0);
         modeHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
         detectionHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -470,6 +472,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         ColorGoogleRepair.cleanupIfIdle(this);
+        ColorGoogleJob.resumePendingIfIdle(this);
         if (AssistantRepair.enabled(this)) AssistantRepair.restoreIfMissing(this, "app_resume");
         UpdateScheduler.configure(this);
         UpdateScheduler.checkSoon(this);
@@ -487,4 +490,5 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(refresh); super.onPause();
     }
 }
+
 

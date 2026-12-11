@@ -7,6 +7,9 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>
+    <style name="WakeDashboardSystemDark" parent="WakeDashboard">
+        <item name="android:windowBackground">#11151F</item>
+    </style>
     <style name="WakeDashboardLight" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#F6F7FB</item>
         <item name="android:colorAccent">#2B4ACB</item>
