@@ -156,7 +156,7 @@ public final class MainActivity extends Activity {
                 "Wznawianie nasłuchu", R.drawable.gw_clock);
         layout = startup.body;
         bootResume = new CheckBox(this);
-        bootResume.setText("Wznów po restarcie, jeśli nasłuchiwanie było włączone");
+        bootResume.setText("Wznów po restarcie telefonu lub przerwaniu nasłuchu przez system");
         bootResume.setChecked(prefs.getBoolean("boot_resume", false));
         layout.addView(bootResume);
         bootAuto = new CheckBox(this);
@@ -213,6 +213,16 @@ public final class MainActivity extends Activity {
             render();
         });
         layout.addView(repairNow);
+        Button chooseAssistant = new Button(this);
+        chooseAssistant.setText("Wybierz domyślnego asystenta");
+        chooseAssistant.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent("android.settings.VOICE_INPUT_SETTINGS"));
+            } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                toast("Otwórz ustawienia domyślnego asystenta w systemie.");
+            }
+        });
+        layout.addView(chooseAssistant);
         TextView colorTitle=new TextView(this); colorTitle.setText("ColorGoogle"); colorTitle.setTextSize(20); layout.addView(colorTitle);
         colorGoogleAuto=new CheckBox(this); colorGoogleAuto.setText("Przywracaj ColorGoogle po restarcie i oszczędzaniu energii"); layout.addView(colorGoogleAuto);
         colorGoogleAuto.setChecked(ColorGoogleRepair.enabled(this));
@@ -245,7 +255,8 @@ public final class MainActivity extends Activity {
                 return;
             }
             CtsProtocol.Result result = CtsProtocol.requestAssistantSession();
-            prefs.edit().putString("last_status", "Manual: " + result.detail).apply();
+            prefs.edit().putString("last_status", "Manual: " + result.detail)
+                    .putBoolean("assistant_failed", !result.success).apply();
             android.util.Log.i(WakeService.TAG, "MANUAL accepted=" + result.success + " " + result.detail);
             render();
         });
@@ -254,7 +265,7 @@ public final class MainActivity extends Activity {
         stats.setTextSize(15);
         layout.addView(stats);
         updates = dashboard.new Section(settings.body, "updates", "Aktualizacje",
-                "Wersja 0.4.3 · GitHub", R.drawable.gw_update);
+                "Wersja 0.4.4 · GitHub", R.drawable.gw_update);
         layout = updates.body;
         autoUpdates = new CheckBox(this);
         autoUpdates.setText("Automatycznie pobieraj i instaluj podpisane aktualizacje (Wi-Fi)");
@@ -326,10 +337,11 @@ public final class MainActivity extends Activity {
                 ||bootAuto.isChecked()&&!bootShell.isChecked()&&!Settings.canDrawOverlays(this)?-1:1);
         String currentService=AssistantRepair.current(this);
         boolean googleOk=AssistantPolicy.GOOGLE.equals(currentService);
-        assistant.describe((googleOk?"Usługa Google OK":AssistantPolicy.missing(currentService)?"Brak usługi głosowej":"Inna usługa głosowa")
+        boolean failed = prefs.getBoolean("assistant_failed", false);
+        assistant.describe((failed ? "Ostatnia próba nieudana" : googleOk?"Wybrano Google":AssistantPolicy.missing(currentService)?"Brak usługi głosowej":"Inna usługa głosowa")
                 +(ColorGoogleRepair.paired(this)?" · ADB sparowane":""));
-        assistant.setStatus(googleOk?1:-1);
-        updates.describe("Wersja 0.4.3 · automatyczne "+(autoUpdates.isChecked()?"wł.":"wył."));
+        assistant.setStatus(googleOk && !failed ? 1 : -1);
+        updates.describe("Wersja 0.4.4 · automatyczne "+(autoUpdates.isChecked()?"wł.":"wył."));
         updates.setStatus(autoUpdates.isChecked()?1:0);
         modeHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
         detectionHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -352,7 +364,8 @@ public final class MainActivity extends Activity {
                     : AssistantPolicy.GOOGLE.equals(service) ? "Google skonfigurowany" : "Inna usługa (bez zmian)")
                     + "\nUprawnienie ADB WRITE_SECURE_SETTINGS: "
                     + (AssistantRepair.permitted(this) ? "nadane" : "brak")
-                    + "\nNaprawa tylko pustego ustawienia, gdy Google jest domyślnym asystentem.");
+                    + "\nNaprawa tylko pustego ustawienia, gdy Google jest domyślnym asystentem."
+                    + (failed && googleOk ? "\nJeśli błąd się powtarza, wybierz Brak, a następnie ponownie Google." : ""));
             colorGoogleInfo.setText((ColorGoogleRepair.paired(this)?"Sparowano lokalne ADB":"Nie sparowano lokalnego ADB")
                     +"\n"+prefs.getString("color_google_status","Nie konfigurowano")
                     +"\n"+prefs.getString("boot_shell_status","Wznowienie bez okna: nie testowano")

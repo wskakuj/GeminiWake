@@ -97,9 +97,11 @@ final class CtsProtocol {
             }
 
             boolean accepted = response instanceof Boolean && (Boolean) response;
-            return accepted
-                    ? Result.ok(routeName)
-                    : Result.fail(routeName + ": voiceinteraction returned false", null);
+            if (accepted) return Result.ok(routeName);
+            if (Boolean.FALSE.equals(response)) {
+                return new Result(false, routeName + ": voiceinteraction returned false", null, true);
+            }
+            return Result.fail(routeName + ": unexpected voiceinteraction response", null);
         } catch (Throwable t) {
             Log.w(TAG, routeName + " protocol request failed", t);
             return Result.fail(
@@ -127,18 +129,21 @@ final class CtsProtocol {
         final String detail;
         final Throwable error;
 
-        private Result(boolean success, String detail, Throwable error) {
+        final boolean rejected;
+
+        private Result(boolean success, String detail, Throwable error, boolean rejected) {
+            this.rejected = rejected;
             this.success = success;
             this.detail = detail;
             this.error = error;
         }
 
         static Result ok(String routeName) {
-            return new Result(true, routeName + ": accepted", null);
+            return new Result(true, routeName + ": accepted", null, false);
         }
 
         static Result fail(String detail, Throwable error) {
-            return new Result(false, detail, error);
+            return new Result(false, detail, error, false);
         }
     }
 }

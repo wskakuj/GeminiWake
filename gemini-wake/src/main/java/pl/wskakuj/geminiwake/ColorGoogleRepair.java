@@ -176,7 +176,7 @@ final class ColorGoogleRepair {
         try{if(!latch.await(10,TimeUnit.SECONDS))throw new IOException("Port TLS nie został wykryty");return p.get();}
         finally{mdns.stop();}
     }
-    private static void warn(Context c){
+    static void warn(Context c){
         if(c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
         android.app.NotificationManager nm=c.getSystemService(android.app.NotificationManager.class);
         nm.createNotificationChannel(new android.app.NotificationChannel("colorgoogle_repair","ColorGoogle",android.app.NotificationManager.IMPORTANCE_DEFAULT));
@@ -215,11 +215,12 @@ final class ColorGoogleRepair {
                 try{out=result.get(18,TimeUnit.SECONDS);}finally{result.cancel(true);}
                 if(!ColorGooglePolicy.success(out))
                     throw new IOException("Agent nieaktywny");
-                status(c,"ColorGoogle aktywny");
-                if(BootReceiver.shellEligible(c))resumeWake(c,m,shell);
+                status(c,"Agent ColorGoogle połączony");
+                if (BootReceiver.shellEligible(c)) resumeWake(c,m,shell);
+                c.getSystemService(android.app.NotificationManager.class).cancel(38);
                 return true;
             }
-        } catch(Exception e){status(c,"Nie przywrócono ColorGoogle ("+e.getClass().getSimpleName()+")"); if(enabled(c))warn(c); return false; }
+        } catch(Exception e){status(c,"Nie przywrócono ColorGoogle ("+e.getClass().getSimpleName()+")"); return false; }
         finally{shell.shutdownNow();watchdog.shutdownNow();cleanup(c);BUSY.set(false);}
     }
 }
