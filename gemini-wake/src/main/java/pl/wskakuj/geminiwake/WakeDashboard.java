@@ -105,7 +105,7 @@ final class WakeDashboard {
         TextView title=label("GeminiWake",20,ink,true);
         title.setPadding(dp(10),0,0,0);title.setAccessibilityHeading(true);
         brand.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=label("0.4.3",12,muted,true);
+        TextView version=label("0.4.4",12,muted,true);
         version.setPadding(dp(10),dp(6),dp(10),dp(6));version.setBackground(shape(surface2,99));
         brand.addView(version);
         page.addView(brand);
@@ -184,6 +184,10 @@ final class WakeDashboard {
                     tag = "Włączone"; title = "Przygotowuję nasłuch";
                     description = "Uruchamianie rozpoznawania frazy „" + phrase + "”.";
                     glyph = R.drawable.gw_wave; break;
+                case "ASSISTANT_FAILED":
+                    tag = "Błąd"; title = "Asystent niedostępny";
+                    description = "Sprawdź wybór Google w sekcji Asystent i ColorGoogle.";
+                    glyph = R.drawable.gw_pause; break;
                 case "ASSISTANT_PENDING":
                 case "WAITING_ASSISTANT":
                     tag = "Przerwa"; title = "Przerwa na asystenta";

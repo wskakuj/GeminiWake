@@ -71,8 +71,19 @@ public final class WakeService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent == null ? "" : intent.getAction();
-        if (!BOOT_SHELL.equals(action) && (intent==null || !token(this).equals(intent.getStringExtra(TOKEN)))) {
+        // Android delivers a null intent when recreating an already running sticky service.
+        boolean restarting = intent == null;
+        if (restarting) {
+            if (!BootReceiver.eligible(this)) {
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            Log.i(TAG, "SYSTEM_RESTART");
+            ColorGoogleJob.schedule(this);
+            intent = internal(this, BOOT_START);
+        }
+        String action = intent.getAction();
+        if (!BOOT_SHELL.equals(action) && !token(this).equals(intent.getStringExtra(TOKEN))) {
             Log.w(TAG,"REJECTED_UNAUTHORIZED_ACTION"); if(worker==null)stopSelf(); return START_NOT_STICKY;
         }
         if (STOP.equals(action)) {
@@ -88,7 +99,7 @@ public final class WakeService extends Service {
             if (worker != null) return START_NOT_STICKY;
             if (!BootReceiver.eligible(this)) { stopSelf(); return START_NOT_STICKY; }
             android.app.KeyguardManager keyguard = getSystemService(android.app.KeyguardManager.class);
-            if (keyguard == null || keyguard.isKeyguardLocked()) {
+            if (!restarting && (keyguard == null || keyguard.isKeyguardLocked())) {
                 Log.i(TAG, "BOOT_START_REQUIRES_UNLOCK");
                 stopSelf();
                 return START_NOT_STICKY;
@@ -152,7 +163,7 @@ public final class WakeService extends Service {
         worker = new Thread(() -> runSession(phrase, threshold, score, test, eco, session),
                 "gemini-wake-audio");
         worker.start();
-        return START_NOT_STICKY;
+        return BootReceiver.eligible(this) && !test ? START_STICKY : START_NOT_STICKY;
     }
 
     private Notification notification(String title, String message) {
@@ -437,9 +448,24 @@ public final class WakeService extends Service {
                         }
                         CtsProtocol.Result result = CtsProtocol.requestAssistantSession();
                         Log.i(TAG, "ASSISTANT_REQUEST accepted=" + result.success + " | " + result.detail);
-                        setPhase("WAITING_ASSISTANT", result.success
-                                ? "Gemini - oczekiwanie na zwolnienie audio"
-                                : "Wywolanie nieudane; wznowienie po przerwie: " + result.detail);
+                        // Only retry an explicit negative response. An accepted call may still
+                        // be opening the overlay, and a transport error is ambiguous.
+                        if (result.rejected) {
+                            Thread.sleep(1100L);
+                            if (!allowed()) break;
+                            if (busyReason(audio, -1, false) == null
+                                    && AssistantPolicy.GOOGLE.equals(AssistantRepair.current(this))) {
+                                result = CtsProtocol.requestAssistantSession();
+                                Log.i(TAG, "ASSISTANT_RETRY accepted=" + result.success + " | " + result.detail);
+                            }
+                        }
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                                .putBoolean("assistant_failed", !result.success).apply();
+                        if (result.success) {
+                            setPhase("WAITING_ASSISTANT", "Gemini - oczekiwanie na zwolnienie audio");
+                        } else {
+                            setPhase("ASSISTANT_FAILED", "Nie udało się otworzyć asystenta. Sprawdź domyślnego asystenta.");
+                        }
                         waitForQuiet(audio, true, eco);
                         if (allowed()) setStatus("RESUME_REQUEST");
                     }
