@@ -10,3 +10,4 @@ public class AudioRecoveryPolicyTest {
             throw new AssertionError("watchdog and backoff");
         System.out.println("AudioRecoveryPolicy OK");
     }
+}
