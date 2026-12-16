@@ -265,7 +265,7 @@ public final class MainActivity extends Activity {
         stats.setTextSize(15);
         layout.addView(stats);
         updates = dashboard.new Section(settings.body, "updates", "Aktualizacje",
-                "Wersja 0.4.4 · GitHub", R.drawable.gw_update);
+                "Wersja 0.4.6 · GitHub", R.drawable.gw_update);
         layout = updates.body;
         autoUpdates = new CheckBox(this);
         autoUpdates.setText("Automatycznie pobieraj i instaluj podpisane aktualizacje (Wi-Fi)");
@@ -341,7 +341,7 @@ public final class MainActivity extends Activity {
         assistant.describe((failed ? "Ostatnia próba nieudana" : googleOk?"Wybrano Google":AssistantPolicy.missing(currentService)?"Brak usługi głosowej":"Inna usługa głosowa")
                 +(ColorGoogleRepair.paired(this)?" · ADB sparowane":""));
         assistant.setStatus(googleOk && !failed ? 1 : -1);
-        updates.describe("Wersja 0.4.4 · automatyczne "+(autoUpdates.isChecked()?"wł.":"wył."));
+        updates.describe("Wersja 0.4.6 · automatyczne "+(autoUpdates.isChecked()?"wł.":"wył."));
         updates.setStatus(autoUpdates.isChecked()?1:0);
         modeHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
         detectionHint.setVisibility(listening ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -391,7 +391,9 @@ public final class MainActivity extends Activity {
                 + "\nCzas nasłuchiwania: " + duration(s.captureMs)
                 + "\nCzas CPU procesu: " + duration(s.cpuMs)
                 + String.format(java.util.Locale.US, "\nŚrednie CPU: %.1f%% jednego rdzenia", s.cpuPercent())
-                + "\nTo czas CPU, nie pomiar poboru baterii.");
+                + "\nTo czas CPU, nie pomiar poboru baterii."
+                + "\nNaprawy: " + prefs.getInt("recovery_count", 0)
+                + "\nOstatnie zdarzenia:\n" + RecoveryHistory.read(prefs));
     }
     private static String duration(long ms) {
         long seconds = Math.max(0, ms / 1000);

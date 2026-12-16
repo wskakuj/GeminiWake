@@ -37,22 +37,7 @@ public final class BootReceiver extends BroadcastReceiver {
         return new Intent(context, BootResumeActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
     }
-    @Override public void onReceive(Context context, Intent intent) {
-        boolean replaced = Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction());
-        if (!replaced && !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
-        UpdateScheduler.configure(context);
-        ColorGoogleRepair.cleanupIfIdle(context);
-        ColorGoogleJob.schedule(context);
-        if (replaced) {
-            UpdateClient.afterReplacement(context);
-            if (WakeService.active) return;
-        }
-        // Repair can run without opening any window or starting a microphone service.
-        if (AssistantRepair.enabled(context)) AssistantRepair.restoreIfMissing(context, "boot_completed");
-        if (!eligible(context)) {
-            Log.i(WakeService.TAG, "BOOT_RESUME_SKIPPED");
-            return;
-        }
+    static void showResumeNotice(Context context) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Wznowienie po restarcie",
                 NotificationManager.IMPORTANCE_DEFAULT));
@@ -69,12 +54,31 @@ public final class BootReceiver extends BroadcastReceiver {
             nm.notify(NOTICE, new Notification.Builder(context, CHANNEL)
                     .setSmallIcon(R.drawable.ic_wake_notification)
                     .setContentTitle("Wznów GeminiWake")
-                    .setContentText("Użyj przycisku Wznów bez okna.")
+                    .setContentText("Wznowienie nasłuchu wymaga potwierdzenia.")
                     .setContentIntent(open)
                     .addAction(resume)
                     .setAutoCancel(false)
                     .build());
         }
+    }
+
+    @Override public void onReceive(Context context, Intent intent) {
+        boolean replaced = Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction());
+        if (!replaced && !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
+        UpdateScheduler.configure(context);
+        ColorGoogleRepair.cleanupIfIdle(context);
+        ColorGoogleJob.schedule(context);
+        if (replaced) {
+            UpdateClient.afterReplacement(context);
+            if (WakeService.active) return;
+        }
+        // Repair can run without opening any window or starting a microphone service.
+        if (AssistantRepair.enabled(context)) AssistantRepair.restoreIfMissing(context, "boot_completed");
+        if (!eligible(context)) {
+            Log.i(WakeService.TAG, "BOOT_RESUME_SKIPPED");
+            return;
+        }
+        showResumeNotice(context);
         SharedPreferences p = context.getSharedPreferences(WakeService.PREFS, Context.MODE_PRIVATE);
         UserManager user = context.getSystemService(UserManager.class);
         if (!shellEligible(context) && ResumePolicy.shouldAutoOpen(eligible(context), p.getBoolean("boot_auto", false),

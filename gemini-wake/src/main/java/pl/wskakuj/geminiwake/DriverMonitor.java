@@ -46,6 +46,8 @@ final class DriverMonitor implements AutoCloseable {
             proxy = null;
             binding = false;
             state.update(false);
+            // Rebind after an OEM HFP service restart, without Bluetooth scanning.
+            context.getMainExecutor().execute(() -> { if (!closed) requestProxy(); });
         }
     };
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
@@ -67,7 +69,8 @@ final class DriverMonitor implements AutoCloseable {
                     return;
                 }
             }
-            refresh();
+            if (proxy == null) requestProxy();
+            else refresh();
         }
     };
     void start() {

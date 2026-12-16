@@ -57,6 +57,11 @@ jobs:
           mkdir -p /tmp/gemini-color-tests
           javac -d /tmp/gemini-color-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/ColorGooglePolicy.java gemini-wake/tests/ColorGooglePolicyTest.java
           java -cp /tmp/gemini-color-tests pl.wskakuj.geminiwake.ColorGooglePolicyTest
+      - name: Test bounded audio recovery
+        run: |
+          mkdir -p /tmp/gemini-recovery-tests
+          javac -d /tmp/gemini-recovery-tests gemini-wake/src/main/java/pl/wskakuj/geminiwake/AudioRecoveryPolicy.java gemini-wake/tests/AudioRecoveryPolicyTest.java
+          java -cp /tmp/gemini-recovery-tests pl.wskakuj.geminiwake.AudioRecoveryPolicyTest
       - name: Assemble release when stable signing is configured
         env:
           SIGNING_KEY: ${{ secrets.GEMINIWAKE_KEYSTORE_B64 }}

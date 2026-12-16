@@ -10,7 +10,9 @@ public class ColorGooglePolicyTest {
         String ok = "Result: Bundle[{enabled=true, pid=26371, error=, wakeError=, wakeActive=true}]\nGEMINIWAKE_DONE";
         if (!ColorGooglePolicy.success(ok)
                 || ColorGooglePolicy.success(ok.replace("wakeError=", "wakeError=disconnected"))
-                || ColorGooglePolicy.success(ok.replace("error=", "error=failed")))
+                || !ColorGooglePolicy.success(ok.replace("error=", "error=desktop_search_failed"))
+                || !ColorGooglePolicy.success(ok.replace("enabled=true", "enabled=false"))
+                || ColorGooglePolicy.success(ok.replace("wakeActive=true", "wakeActive=false")))
             throw new AssertionError("Agent health");
         System.out.println("ColorGooglePolicy OK");
     }

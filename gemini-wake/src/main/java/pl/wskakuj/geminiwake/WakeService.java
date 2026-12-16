@@ -312,6 +312,7 @@ public final class WakeService extends Service {
             long lastTestHit = -1500L;
             boolean ready = false;
             long start = SystemClock.elapsedRealtime();
+            long lastSamples = start;
             while (allowed()) {
                 long now = SystemClock.elapsedRealtime();
                 if (now >= nextCheck) {
@@ -334,10 +335,15 @@ public final class WakeService extends Service {
                 if (read == 0) {
                     if (!ready && now - start > 5000L)
                         throw new IllegalStateException("No microphone samples");
+                    if (ready && now - lastSamples > AudioRecoveryPolicy.STALL_MS)
+                        throw new IllegalStateException("Audio input stalled");
                     // Wait for roughly the missing samples instead of polling every 20 ms.
                     Thread.sleep(eco ? Math.max(20L, Math.min(75L, (FRAME - pos) / 16L)) : 20L);
                     continue;
                 }
+                lastSamples = now;
+                if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                    throw new IllegalStateException("Audio capture stopped");
                 pos += read;
                 if (pos < FRAME) {
                     if (eco) Thread.sleep(Math.max(5L, Math.min(75L, (FRAME - pos) / 16L)));
@@ -393,6 +399,8 @@ public final class WakeService extends Service {
         AudioManager audio = getSystemService(AudioManager.class);
         String finish = "Zatrzymano";
         boolean resume = false;
+        int recoveryFailures = 0;
+        long recoveryWindowStart = 0L;
         try {
             while (!cancelled) {
                 if (driver != null) {
@@ -470,8 +478,23 @@ public final class WakeService extends Service {
                         if (allowed()) setStatus("RESUME_REQUEST");
                     }
                 } catch (RuntimeException error) {
-                    if (driver == null || allowed()) throw error;
-                    Log.i(TAG, "DRIVER_CAPTURE_ENDED", error);
+                    if (driver != null && !allowed()) {
+                        Log.i(TAG, "DRIVER_CAPTURE_ENDED", error);
+                    } else if (!test && allowed()) {
+                        long now = SystemClock.elapsedRealtime();
+                        if (recoveryWindowStart == 0L || now - recoveryWindowStart > AudioRecoveryPolicy.WINDOW_MS) {
+                            recoveryWindowStart = now;
+                            recoveryFailures = 0;
+                        }
+                        recoveryFailures++;
+                        RecoveryHistory.record(this, "AUDIO_RETRY " + recoveryFailures + " " + error.getClass().getSimpleName());
+                        if (!AudioRecoveryPolicy.canRetry(recoveryFailures)) throw error;
+                        setPhase("RECOVERING_AUDIO", "Ponowna inicjalizacja " + recoveryFailures
+                                + "/" + AudioRecoveryPolicy.MAX_RETRIES);
+                        Thread.sleep(AudioRecoveryPolicy.delay(recoveryFailures));
+                        resume = true;
+                        continue;
+                    } else throw error;
                 }
                 if (driver == null) break;
                 releaseHeldLock();
@@ -498,8 +521,9 @@ public final class WakeService extends Service {
             Log.i(TAG, "SESSION_STATS elapsedMs=" + summary.elapsedMs
                     + " captureMs=" + summary.captureMs + " cpuMs=" + summary.cpuMs
                     + " eco=" + eco);
-            if (!cancelled && !shellResume && !"Zatrzymano".equals(finish))
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("armed", false).apply();
+            // Failures must not silently erase the user's explicit resume preference.
+            boolean failed = !cancelled && !"Zatrzymano".equals(finish);
+            if (failed) RecoveryHistory.record(this, "SESSION_STOPPED " + finish);
             String last = finish;
             main.post(() -> {
                 if (destroyed) return;
@@ -507,6 +531,7 @@ public final class WakeService extends Service {
         micLevel = 0;
                 setStatus(last);
                 stopForeground(STOP_FOREGROUND_REMOVE);
+                if (failed && !test) BootReceiver.showResumeNotice(this);
                 stopSelf();
             });
         }
