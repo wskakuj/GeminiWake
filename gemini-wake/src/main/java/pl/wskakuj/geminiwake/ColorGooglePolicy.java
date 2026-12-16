@@ -8,10 +8,15 @@ final class ColorGooglePolicy {
     }
     static boolean needsReconnect(boolean forced, boolean reportsActive) { return forced || !reportsActive; }
     static boolean success(String out) {
+        // The optional desktop redirect flag and its 'error' are independent
+        // from the wake log listener. Keep working wake logs connected even
+        // when desktop search is deliberately disabled.
         return out != null && out.contains("GEMINIWAKE_DONE")
-                && out.contains("enabled=true") && out.contains("wakeActive=true")
+                && out.contains("wakeActive=true")
                 && !out.contains("Agent not connected")
-                && !java.util.regex.Pattern.compile("(?:wakeError|error)=[^,}\\s]").matcher(out).find();
+                && !out.contains("agentConnected=false")
+                && !out.contains("runEnabled=false")
+                && !java.util.regex.Pattern.compile("wakeError=[^,}\\s]").matcher(out).find();
     }
 }
 
