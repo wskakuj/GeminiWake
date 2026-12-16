@@ -26,5 +26,6 @@ public final class WakeApplication extends Application {
         filter.addAction(Intent.ACTION_USER_PRESENT);
         registerReceiver(power, filter, Context.RECEIVER_NOT_EXPORTED);
         if (ColorGoogleJob.powerSaving(this)) ColorGoogleJob.markPowerRecovery(this);
+        ColorGoogleHealthJob.schedule(this);
     }
 }

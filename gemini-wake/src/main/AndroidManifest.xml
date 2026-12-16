@@ -40,6 +40,8 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".UpdateReceiver" android:exported="false"/>
+        <service android:name=".ColorGoogleHealthJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <service android:name=".ColorGoogleJob" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE"/>
         <service android:name=".UpdateJob" android:exported="true"

@@ -230,6 +230,7 @@ public final class MainActivity extends Activity {
             if(enabled && !ColorGoogleRepair.paired(this)){b.setChecked(false);toast("Najpierw sparuj lokalne ADB.");return;}
             prefs.edit().putBoolean(ColorGoogleRepair.AUTO,enabled).apply();
             if(enabled) ColorGoogleJob.schedule(this); else ColorGoogleJob.cancel(this);
+            ColorGoogleHealthJob.schedule(this);
             render();
         });
         pairButton=new Button(this); pairButton.setText("Sparuj lokalne ADB"); pairButton.setOnClickListener(v->pairDialog()); layout.addView(pairButton);
@@ -488,6 +489,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         ColorGoogleRepair.cleanupIfIdle(this);
         ColorGoogleJob.resumePendingIfIdle(this);
+        ColorGoogleHealthJob.schedule(this);
         if (AssistantRepair.enabled(this)) AssistantRepair.restoreIfMissing(this, "app_resume");
         UpdateScheduler.configure(this);
         UpdateScheduler.checkSoon(this);

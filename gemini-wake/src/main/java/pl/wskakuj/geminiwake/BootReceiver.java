@@ -68,6 +68,7 @@ public final class BootReceiver extends BroadcastReceiver {
         UpdateScheduler.configure(context);
         ColorGoogleRepair.cleanupIfIdle(context);
         ColorGoogleJob.schedule(context);
+        ColorGoogleHealthJob.schedule(context);
         if (replaced) {
             UpdateClient.afterReplacement(context);
             if (WakeService.active) return;
